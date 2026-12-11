@@ -1,0 +1,41 @@
+# Maxfiy va mahalliy sozlamalar (GitHub'ga yuklanmaydi)
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+credentials.json
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+*.key
+
+# Bog'liqliklar va keshlar
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+.expo/
+dist/
+web-build/
+
+# Mahalliy ma'lumotlar bazasi
+*.sqlite3
+*.sqlite3-*
+
+# IDE / mahalliy vositalar
+.idea/
+.claude/
+.vscode/
+
+# Uchinchi tomon repolari (o'z litsenziyasi bilan, alohida yuklab olinadi)
+external/
+
+# Mahalliy fayllar
+main.py
+expo-go-qr.png
+
+# mobile/ papkasining eski (Expo shablon) git tarixi zaxirasi
+.git-mobile-backup/

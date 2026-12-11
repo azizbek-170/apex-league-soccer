@@ -1,0 +1,397 @@
+{
+  "version": 3,
+  "keep_min": 60,
+  "keep_max": 70,
+  "bonus_above_keep": 4,
+  "max_upgrade": 10,
+  "card_thresholds": {
+    "olive": 70,
+    "bluegreen": 80
+  },
+  "black_card_base_min": 80,
+  "black_card_base_max": 90,
+  "stat_growth_percent_per_level": 5,
+  "stat_cap": 150,
+  "stat_keys": [
+    "speed",
+    "acceleration",
+    "stamina",
+    "strength",
+    "control",
+    "passing",
+    "shooting",
+    "tackling"
+  ],
+  "stat_short": {
+    "speed": "SPE",
+    "acceleration": "ACC",
+    "stamina": "STA",
+    "strength": "STR",
+    "control": "CON",
+    "passing": "PAS",
+    "shooting": "SHO",
+    "tackling": "TAC"
+  },
+  "rotation_days": 55,
+  "rotation_epoch": "2026-01-01T00:00:00+00:00",
+  "position_lines": {
+    "GK": [
+      "GK"
+    ],
+    "DEF": [
+      "CB",
+      "RB",
+      "LB"
+    ],
+    "MID": [
+      "CDM",
+      "CM",
+      "CAM"
+    ],
+    "ATT": [
+      "LW",
+      "RW",
+      "CF"
+    ]
+  },
+  "formations": {
+    "4-3-3": [
+      {
+        "pos": "GK",
+        "x": 50,
+        "y": 4
+      },
+      {
+        "pos": "LB",
+        "x": 14,
+        "y": 24
+      },
+      {
+        "pos": "CB",
+        "x": 37,
+        "y": 18
+      },
+      {
+        "pos": "CB",
+        "x": 63,
+        "y": 18
+      },
+      {
+        "pos": "RB",
+        "x": 86,
+        "y": 24
+      },
+      {
+        "pos": "CM",
+        "x": 28,
+        "y": 44
+      },
+      {
+        "pos": "CDM",
+        "x": 50,
+        "y": 36
+      },
+      {
+        "pos": "CM",
+        "x": 72,
+        "y": 44
+      },
+      {
+        "pos": "LW",
+        "x": 16,
+        "y": 68
+      },
+      {
+        "pos": "CF",
+        "x": 50,
+        "y": 74
+      },
+      {
+        "pos": "RW",
+        "x": 84,
+        "y": 68
+      }
+    ],
+    "4-4-2": [
+      {
+        "pos": "GK",
+        "x": 50,
+        "y": 4
+      },
+      {
+        "pos": "LB",
+        "x": 14,
+        "y": 24
+      },
+      {
+        "pos": "CB",
+        "x": 37,
+        "y": 18
+      },
+      {
+        "pos": "CB",
+        "x": 63,
+        "y": 18
+      },
+      {
+        "pos": "RB",
+        "x": 86,
+        "y": 24
+      },
+      {
+        "pos": "LW",
+        "x": 14,
+        "y": 48
+      },
+      {
+        "pos": "CM",
+        "x": 38,
+        "y": 42
+      },
+      {
+        "pos": "CM",
+        "x": 62,
+        "y": 42
+      },
+      {
+        "pos": "RW",
+        "x": 86,
+        "y": 48
+      },
+      {
+        "pos": "CF",
+        "x": 38,
+        "y": 72
+      },
+      {
+        "pos": "CF",
+        "x": 62,
+        "y": 72
+      }
+    ],
+    "4-2-3-1": [
+      {
+        "pos": "GK",
+        "x": 50,
+        "y": 4
+      },
+      {
+        "pos": "LB",
+        "x": 14,
+        "y": 24
+      },
+      {
+        "pos": "CB",
+        "x": 37,
+        "y": 18
+      },
+      {
+        "pos": "CB",
+        "x": 63,
+        "y": 18
+      },
+      {
+        "pos": "RB",
+        "x": 86,
+        "y": 24
+      },
+      {
+        "pos": "CDM",
+        "x": 38,
+        "y": 36
+      },
+      {
+        "pos": "CDM",
+        "x": 62,
+        "y": 36
+      },
+      {
+        "pos": "LW",
+        "x": 18,
+        "y": 58
+      },
+      {
+        "pos": "CAM",
+        "x": 50,
+        "y": 56
+      },
+      {
+        "pos": "RW",
+        "x": 82,
+        "y": 58
+      },
+      {
+        "pos": "CF",
+        "x": 50,
+        "y": 76
+      }
+    ],
+    "3-5-2": [
+      {
+        "pos": "GK",
+        "x": 50,
+        "y": 4
+      },
+      {
+        "pos": "CB",
+        "x": 28,
+        "y": 18
+      },
+      {
+        "pos": "CB",
+        "x": 50,
+        "y": 15
+      },
+      {
+        "pos": "CB",
+        "x": 72,
+        "y": 18
+      },
+      {
+        "pos": "LB",
+        "x": 10,
+        "y": 44
+      },
+      {
+        "pos": "CDM",
+        "x": 36,
+        "y": 38
+      },
+      {
+        "pos": "CAM",
+        "x": 50,
+        "y": 52
+      },
+      {
+        "pos": "CDM",
+        "x": 64,
+        "y": 38
+      },
+      {
+        "pos": "RB",
+        "x": 90,
+        "y": 44
+      },
+      {
+        "pos": "CF",
+        "x": 38,
+        "y": 72
+      },
+      {
+        "pos": "CF",
+        "x": 62,
+        "y": 72
+      }
+    ]
+  },
+  "economy": {
+    "currency": "USD",
+    "starting_dollars": 3000,
+    "starting_diamonds": 20,
+    "upgrade_dollar_base": 20,
+    "dollars_per_diamond": 60,
+    "release_refund_percent": 25,
+    "legend_price_icon": 15000,
+    "legend_price_average": 8000,
+    "match_reward": {
+      "win": 600,
+      "draw": 300,
+      "loss": 120,
+      "per_goal": 20
+    },
+    "goal_reward_cap": 5,
+    "quick_full_rewards_per_day": 10,
+    "league_points": {
+      "win": 3,
+      "draw": 1,
+      "loss": 0
+    },
+    "league_place_reward": {
+      "1": {
+        "dollars": 5000,
+        "diamonds": 50
+      },
+      "2": {
+        "dollars": 3000,
+        "diamonds": 0
+      },
+      "3": {
+        "dollars": 2000,
+        "diamonds": 0
+      },
+      "other": {
+        "dollars": 500,
+        "diamonds": 0
+      }
+    },
+    "match_ap": {
+      "win": 100,
+      "draw": 60,
+      "loss": 30
+    },
+    "ap_per_tier": 200,
+    "ap_tiers": 20,
+    "ap_legend_tiers": {
+      "10": "average",
+      "15": "average",
+      "20": "icon"
+    },
+    "ap_legend_owned_diamonds": 40,
+    "market_slots": [
+      "ATT",
+      "MID",
+      "MID",
+      "DEF",
+      "GK"
+    ],
+    "market_bands": [
+      [
+        60,
+        69
+      ],
+      [
+        70,
+        79
+      ],
+      [
+        80,
+        90
+      ]
+    ],
+    "scouts": {
+      "common": {
+        "price": 1500,
+        "min": 60,
+        "max": 74
+      },
+      "rare": {
+        "price": 5000,
+        "min": 72,
+        "max": 82
+      },
+      "legendary": {
+        "price": 15000,
+        "min": 80,
+        "max": 90
+      }
+    },
+    "agents": {
+      "common": {
+        "price": 10,
+        "min": 66,
+        "max": 76
+      },
+      "rare": {
+        "price": 30,
+        "min": 76,
+        "max": 84
+      },
+      "legendary": {
+        "price": 80,
+        "min": 84,
+        "max": 90
+      }
+    }
+  },
+  "legend_min_base": 80
+}

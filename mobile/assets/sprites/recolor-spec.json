@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "kind": "sprite-gen-recolor",
+  "match": "exact",
+  "tolerance": 0,
+  "variants": [
+    {
+      "name": "away",
+      "map": {
+        "#2f7bff": "#ff6b3d",
+        "#1848aa": "#b8401c",
+        "#f0f4ff": "#1d2440"
+      }
+    },
+    {
+      "name": "legend",
+      "map": {
+        "#2f7bff": "#151515",
+        "#1848aa": "#ffc94a",
+        "#f0f4ff": "#2a2a2a"
+      }
+    }
+  ]
+}

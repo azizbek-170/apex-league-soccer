@@ -1,0 +1,31 @@
+name,position,nation,club,source_rating,speed,acceleration,stamina,control,passing,shooting,tackling,strength,photo,fame
+Luís Figo,RW,Portugal,Legend,85,88,95,85,93,89,82,68,76,,icon
+Samuel Eto'o,CF,Cameroon,Legend,85,92,91,87,89,78,90,64,83,,icon
+Thierry Henry,CF,France,Legend,86,93,95,85,86,81,99,60,89,,icon
+Ronaldinho,LW,Brazil,Legend,86,94,93,90,95,88,87,63,79,,icon
+Emile Heskey,CF,England,Legend,76,77,72,74,83,74,88,58,84,,average
+Mateja Kežman,CF,Serbia,Legend,76,79,79,77,85,75,87,56,83,,average
+Klaas-Jan Huntelaar,CF,Netherlands,Legend,78,81,84,74,80,76,88,54,85,,average
+Roque Santa Cruz,CF,Paraguay,Legend,76,75,75,73,84,71,87,55,80,,average
+Djibril Cissé,CF,France,Legend,77,83,84,72,76,70,92,55,83,,average
+Ricardo Quaresma,RW,Portugal,Legend,78,88,89,78,88,78,77,56,68,,average
+Zinedine Zidane,CAM,France,Legend,86,82,85,87,96,99,88,77,72,,icon
+Kaká,CAM,Brazil,Legend,86,90,94,86,90,91,89,75,76,,icon
+Lothar Matthäus,CM,Germany,Legend,85,83,84,96,88,97,84,87,83,,icon
+Andrea Pirlo,CM,Italy,Legend,85,83,87,95,99,91,80,81,76,,icon
+Graeme Souness,CM,Scotland,Legend,79,79,77,86,82,84,82,76,84,,average
+Michael Carrick,CDM,England,Legend,78,71,75,84,74,79,72,82,79,,average
+Gilberto Silva,CDM,Brazil,Legend,78,75,75,86,79,83,72,93,86,,average
+Tomáš Rosický,CAM,Czechia,Legend,77,80,81,77,88,88,76,68,71,,average
+Mahamadou Diarra,CDM,Mali,Legend,76,67,72,92,80,85,69,90,78,,average
+Gareth Barry,CM,England,Legend,76,70,81,80,78,85,79,73,76,,average
+Fabio Cannavaro,CB,Italy,Legend,86,74,82,88,73,77,69,99,95,,icon
+Paolo Maldini,LB,Italy,Legend,86,91,87,92,81,84,77,99,93,,icon
+Carles Puyol,CB,Spain,Legend,85,79,75,82,77,82,65,99,96,,icon
+Cafu,RB,Brazil,Legend,85,93,97,94,86,80,66,85,78,,icon
+Jamie Carragher,CB,England,Legend,78,66,67,83,65,76,60,93,92,,average
+Martin Škrtel,CB,Slovakia,Legend,77,66,64,82,68,71,64,85,94,,average
+Gaël Clichy,LB,France,Legend,76,82,86,82,78,80,66,78,74,,average
+Joleon Lescott,CB,England,Legend,76,68,63,81,68,71,52,81,79,,average
+Wes Brown,RB,England,Legend,76,78,82,86,72,81,60,85,73,,average
+Glen Johnson,RB,England,Legend,76,87,90,83,76,75,60,84,67,,average

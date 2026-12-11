@@ -1,0 +1,92 @@
+{
+  "moves": {
+    "frame": {
+      "w": 64,
+      "h": 64
+    },
+    "cols": 6,
+    "anims": {
+      "idle": {
+        "row": 0,
+        "frames": 4,
+        "fps": 6,
+        "loop": true
+      },
+      "walk": {
+        "row": 1,
+        "frames": 6,
+        "fps": 10,
+        "loop": true
+      },
+      "sprint": {
+        "row": 2,
+        "frames": 6,
+        "fps": 14,
+        "loop": true
+      },
+      "dribble": {
+        "row": 3,
+        "frames": 6,
+        "fps": 12,
+        "loop": true
+      },
+      "shoot": {
+        "row": 4,
+        "frames": 6,
+        "fps": 12,
+        "loop": false
+      },
+      "tackle": {
+        "row": 5,
+        "frames": 6,
+        "fps": 12,
+        "loop": false
+      }
+    }
+  },
+  "celebrations": {
+    "frame": {
+      "w": 96,
+      "h": 96
+    },
+    "cols": 8,
+    "anims": {
+      "knee_slide": {
+        "row": 0,
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "jump": {
+        "row": 1,
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "arms_wide": {
+        "row": 2,
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "team": {
+        "row": 3,
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "corner_flag": {
+        "row": 4,
+        "frames": 8,
+        "fps": 8,
+        "loop": true
+      },
+      "backflip": {
+        "row": 5,
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      }
+    }
+  }
+}

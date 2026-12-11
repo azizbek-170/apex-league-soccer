@@ -1,0 +1,314 @@
+'use no memo';
+// O'yin sikli o'zgaruvchan (mutable) simulyatsiya ref'larida ishlaydi va har kadrda qayta chiziladi,
+// shuning uchun React Compiler memoizatsiyasi bu faylda o'chirilgan.
+import * as Haptics from 'expo-haptics';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { api } from '@/api/client';
+import type { MatchMode, MatchReward, Player } from '@/api/types';
+import { Button, ErrorView, Loading } from '@/components/ui';
+import { Celebration } from '@/game/Celebration';
+import { ControlPad, emptyPad, type PadState } from '@/game/ControlPad';
+import { createGame, GameState, Input, minuteOf, step } from '@/game/engine';
+import { camBounds, makeCam, MiniMap, project, StadiumBackground, StadiumEntities } from '@/game/Stadium';
+import { useAsync } from '@/hooks/useAsync';
+import { errorKey } from '@/hooks/useGame';
+import { useI18n } from '@/i18n/I18nProvider';
+import { C } from '@/theme/colors';
+
+type Teams = {
+  home: Player[];
+  homeFormation: string;
+  away: Player[];
+  awayFormation: string;
+  teamName: string;
+  opponentName: string;
+  mode: MatchMode;
+};
+
+export default function MatchScreen() {
+  const { t } = useI18n();
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const mode: MatchMode = params.mode === 'league' ? 'league' : 'quick';
+  const teams = useAsync<Teams>(
+    async () => {
+      const [home, opp, me] = await Promise.all([api.matchLineup(), api.opponent(mode), api.me()]);
+      return {
+        home,
+        homeFormation: me.formation,
+        away: opp.players,
+        awayFormation: opp.formation,
+        teamName: me.team_name,
+        opponentName: opp.name,
+        mode,
+      };
+    },
+    [mode],
+    false,
+  );
+
+  if (teams.loading) return <View style={s.root}><Loading /></View>;
+  if (teams.error || !teams.data)
+    return (
+      <View style={s.root}>
+        <ErrorView error={teams.error} onRetry={teams.reload} />
+        <Button title={t('backHome')} variant="ghost" onPress={() => router.back()} style={{ margin: 20 }} />
+      </View>
+    );
+  return <Match teams={teams.data} />;
+}
+
+function Match({ teams }: { teams: Teams }) {
+  const { t } = useI18n();
+  const { width, height } = useWindowDimensions();
+  const gameRef = useRef<GameState>(createGame(teams.home, teams.homeFormation, teams.away, teams.awayFormation));
+  const padRef = useRef<PadState>(emptyPad());
+  const camRef = useRef<{ x: number; y: number } | null>(null);
+  const [, setFrame] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [goal, setGoal] = useState<{ kind: number; scorer: string; mine: boolean } | null>(null);
+  const [toast, setToast] = useState<string | null>(t('kickoff'));
+  const [result, setResult] = useState<MatchReward | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
+
+  // butun ilova yotiq ekranda; bu yerda faqat qulf turganiga ishonch hosil qilamiz
+  useEffect(() => {
+    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+  }, []);
+
+  // o'yin sikli
+  useEffect(() => {
+    let raf = 0;
+    let last = Date.now();
+    let toastTimer: ReturnType<typeof setTimeout> | undefined;
+    const showToast = (msg: string) => {
+      setToast(msg);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => setToast(null), 1600);
+    };
+    showToast(t('kickoff'));
+
+    const loop = () => {
+      const now = Date.now();
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const g = gameRef.current;
+      if (!pausedRef.current && !g.finished) {
+        const pad = padRef.current;
+        // ekran -> dvigatel: o'ngga = hujum (y kamayadi), pastga = x oshadi
+        const input: Input = {
+          jx: pad.sy,
+          jy: -pad.sx,
+          shoot: pad.a,
+          pass: pad.b,
+          lob: pad.c,
+          press: pad.bHeld,
+        };
+        pad.a = pad.b = pad.c = false;
+        // fizikani kichik qadamlarda hisoblaymiz (bir martalik bosish faqat birinchisida)
+        step(g, dt / 2, input);
+        step(g, dt / 2, { ...input, shoot: false, pass: false, lob: false });
+        for (const ev of g.events.splice(0)) {
+          if (ev.type === 'goal') {
+            setGoal({ kind: ev.celebration, scorer: ev.scorer, mine: ev.team === 0 });
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            setTimeout(() => setGoal(null), 3200);
+          } else if (ev.type === 'half') showToast(t('half'));
+          else if (ev.type === 'full') finish(g.score[0], g.score[1]);
+        }
+        setFrame((f) => (f + 1) % 1000000);
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(toastTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const finish = async (gf: number, ga: number) => {
+    setSubmitError(null);
+    try {
+      setResult(await api.submitMatch(gf, ga, teams.mode));
+    } catch (e) {
+      setSubmitError(t(errorKey(e)));
+    }
+  };
+
+  const g = gameRef.current;
+  // teleko'rsatuv kamerasi: tribunadan qiya ko'rinish, to'pni silliq kuzatadi
+  const viewW = Math.max(width, height);
+  const viewH = Math.min(width, height);
+  const c3 = useMemo(() => makeCam(viewW, viewH), [viewW, viewH]);
+  const bounds = useMemo(() => camBounds(c3), [c3]);
+  const bp = project(c3, g.ball.x, g.ball.y);
+  // tepada tribuna, pastda yaqin chiziq ekrandan chiqib ketmasin
+  const yLo = bounds.minY + viewH / 2;
+  const yHi = bounds.maxY - viewH / 2;
+  const target = {
+    x: clampN(bp.X, bounds.minX, bounds.maxX),
+    y: yLo > yHi ? (yLo + yHi) / 2 : clampN(bp.Y - viewH * 0.05, yLo, yHi),
+  };
+  const cam = camRef.current ?? { ...target };
+  cam.x += (target.x - cam.x) * 0.1;
+  cam.y += (target.y - cam.y) * 0.08;
+  camRef.current = cam;
+  const camX = Math.round(cam.x * 2) / 2;
+  const camY = Math.round(cam.y * 2) / 2;
+
+  const hasBall = g.ball.owner != null && g.players[g.ball.owner].team === 0;
+  const min = minuteOf(g);
+
+  return (
+    <View style={s.root}>
+      <StadiumBackground c={c3} viewW={viewW} viewH={viewH} camX={camX} camY={camY} />
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+        <StadiumEntities g={g} c={c3} ox={viewW / 2 - camX} oy={viewH / 2 - camY} />
+      </View>
+      <MiniMap g={g} homeColor={C.home} awayColor={C.away} />
+
+      <ControlPad
+        padRef={padRef}
+        labels={{
+          a: hasBall ? t('btnShoot') : t('btnTackle'),
+          b: hasBall ? t('btnPass') : t('btnPress'),
+          c: hasBall ? t('btnLob') : t('btnSwitch'),
+        }}
+        hint={t('goalsHint')}
+      />
+
+      <SafeAreaView style={s.hudWrap} edges={['top', 'left', 'right']} pointerEvents="box-none">
+        <View style={s.hud} pointerEvents="box-none">
+          <Pressable onPress={() => setPaused(true)} hitSlop={10} style={s.pauseBtn}>
+            <Text style={s.pauseText}>❚❚</Text>
+          </Pressable>
+          <View style={s.score} pointerEvents="none">
+            <View style={[s.teamDot, { backgroundColor: C.home }]} />
+            <Text style={s.teamName} numberOfLines={1}>
+              {teams.teamName}
+            </Text>
+            <Text style={s.scoreText}>
+              {g.score[0]} : {g.score[1]}
+            </Text>
+            <Text style={s.teamName} numberOfLines={1}>
+              {teams.opponentName}
+            </Text>
+            <View style={[s.teamDot, { backgroundColor: C.away }]} />
+            <Text style={s.clock}>{`${String(min).padStart(2, '0')}'`}</Text>
+          </View>
+        </View>
+      </SafeAreaView>
+
+      {toast && !goal && (
+        <View style={s.toastWrap} pointerEvents="none">
+          <View style={s.toast}>
+            <Text style={s.toastText}>{toast}</Text>
+          </View>
+        </View>
+      )}
+      {goal && (
+        <View style={s.toastWrap} pointerEvents="none">
+          <Celebration kind={goal.kind} scorer={goal.scorer} mine={goal.mine} kit={goal.mine ? 'home' : 'away'} />
+        </View>
+      )}
+
+      {paused && !g.finished && (
+        <View style={s.modal}>
+          <Text style={s.modalTitle}>{t('pause')}</Text>
+          <Button title={t('resume')} onPress={() => setPaused(false)} style={s.modalBtn} />
+          <Button title={t('quit')} variant="danger" onPress={() => router.back()} style={s.modalBtn} />
+        </View>
+      )}
+
+      {g.finished && (
+        <View style={s.modal}>
+          <Text style={s.modalTitle}>{t('fullTime')}</Text>
+          <Text style={s.final}>
+            {g.score[0]} : {g.score[1]}
+          </Text>
+          <Text style={[s.outcome, { color: g.score[0] > g.score[1] ? C.accent : g.score[0] === g.score[1] ? C.gold : C.danger }]}>
+            {g.score[0] > g.score[1] ? t('win') : g.score[0] === g.score[1] ? t('draw') : t('loss')}
+          </Text>
+          {result ? (
+            <>
+              <Text style={s.reward}>{t('reward', { n: result.dollars.toLocaleString('en-US'), g: result.diamonds, x: result.ap })}</Text>
+              {result.points > 0 ? <Text style={s.points}>{t('points', { p: result.points })}</Text> : null}
+              {result.champion ? <Text style={s.champion}>🏆 {t('champion', { g: result.diamonds })}</Text> : null}
+            </>
+          ) : submitError ? (
+            <>
+              <Text style={[s.reward, { color: C.danger }]}>{submitError}</Text>
+              <Button title={t('retry')} variant="ghost" onPress={() => finish(g.score[0], g.score[1])} style={s.modalBtn} />
+            </>
+          ) : (
+            <Text style={s.reward}>{t('submitting')}</Text>
+          )}
+          <Button title={t('backHome')} onPress={() => router.back()} style={s.modalBtn} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+const clampN = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0b1120', overflow: 'hidden' },
+  hudWrap: { position: 'absolute', top: 0, left: 0, right: 0 },
+  hud: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, paddingTop: 6, gap: 8 },
+  pauseBtn: {
+    position: 'absolute',
+    left: 12,
+    top: 6,
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: '#0b1020cc',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pauseText: { color: C.text, fontWeight: '900' },
+  score: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#0b1020cc',
+    borderRadius: 12,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+  },
+  teamDot: { width: 10, height: 10, borderRadius: 5 },
+  teamName: { color: C.textDim, fontSize: 11, fontWeight: '700', maxWidth: 110 },
+  scoreText: { color: C.text, fontSize: 20, fontWeight: '900', marginHorizontal: 6 },
+  clock: { color: C.accent, fontWeight: '900', fontSize: 15, marginLeft: 8 },
+  toastWrap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  toast: { backgroundColor: '#000000aa', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 14 },
+  toastText: { color: '#fff', fontSize: 22, fontWeight: '900' },
+  modal: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#0b1020ee',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 20,
+  },
+  modalTitle: { color: C.text, fontSize: 26, fontWeight: '900' },
+  modalBtn: { minWidth: 260 },
+  final: { color: C.text, fontSize: 44, fontWeight: '900' },
+  outcome: { fontSize: 22, fontWeight: '900' },
+  reward: { color: C.gold, fontSize: 16, fontWeight: '800' },
+  points: { color: C.accent, fontSize: 15, fontWeight: '800' },
+  champion: { color: C.gold, fontSize: 18, fontWeight: '900' },
+});
