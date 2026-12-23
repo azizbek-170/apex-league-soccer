@@ -13,7 +13,7 @@ import type { MatchMode, MatchReward, Player } from '@/api/types';
 import { Button, ErrorView, Loading } from '@/components/ui';
 import { Celebration } from '@/game/Celebration';
 import { ControlPad, emptyPad, type PadState } from '@/game/ControlPad';
-import { createGame, GameState, Input, minuteOf, step } from '@/game/engine';
+import { attackingButtons, createGame, type GameState, H, type Input, minuteOf, step } from '@/game/engine';
 import { camBounds, makeCam, MiniMap, project, StadiumBackground, StadiumEntities } from '@/game/Stadium';
 import { useAsync } from '@/hooks/useAsync';
 import { errorKey } from '@/hooks/useGame';
@@ -68,6 +68,7 @@ function Match({ teams }: { teams: Teams }) {
   const gameRef = useRef<GameState>(createGame(teams.home, teams.homeFormation, teams.away, teams.awayFormation));
   const padRef = useRef<PadState>(emptyPad());
   const camRef = useRef<{ x: number; y: number } | null>(null);
+  const dtRef = useRef(1 / 60);
   const [, setFrame] = useState(0);
   const [paused, setPaused] = useState(false);
   const [goal, setGoal] = useState<{ kind: number; scorer: string; mine: boolean } | null>(null);
@@ -87,6 +88,7 @@ function Match({ teams }: { teams: Teams }) {
     let raf = 0;
     let last = Date.now();
     let toastTimer: ReturnType<typeof setTimeout> | undefined;
+    const goalTimers: ReturnType<typeof setTimeout>[] = [];
     const showToast = (msg: string) => {
       setToast(msg);
       clearTimeout(toastTimer);
@@ -105,21 +107,29 @@ function Match({ teams }: { teams: Teams }) {
         const input: Input = {
           jx: pad.sy,
           jy: -pad.sx,
-          shoot: pad.a,
-          pass: pad.b,
-          lob: pad.c,
-          press: pad.bHeld,
+          a: pad.a || pad.held.a,
+          b: pad.b || pad.held.b,
+          c: pad.c || pad.held.c,
         };
         pad.a = pad.b = pad.c = false;
-        // fizikani kichik qadamlarda hisoblaymiz (bir martalik bosish faqat birinchisida)
-        step(g, dt / 2, input);
-        step(g, dt / 2, { ...input, shoot: false, pass: false, lob: false });
+        // fizikani kichik qadamlarda hisoblaymiz
+        const n = dt > 0.02 ? 3 : 2;
+        for (let i = 0; i < n; i++) step(g, dt / n, input);
+        dtRef.current = dt;
         for (const ev of g.events.splice(0)) {
           if (ev.type === 'goal') {
-            setGoal({ kind: ev.celebration, scorer: ev.scorer, mine: ev.team === 0 });
+            // avval to'pning to'rga tushishi ko'rinsin, keyin nishonlash
+            goalTimers.push(
+              setTimeout(() => setGoal({ kind: ev.celebration, scorer: ev.scorer, mine: ev.team === 0 }), 1100),
+              setTimeout(() => setGoal(null), 4200),
+            );
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-            setTimeout(() => setGoal(null), 3200);
           } else if (ev.type === 'half') showToast(t('half'));
+          else if (ev.type === 'set') showToast(t(ev.kind));
+          else if (ev.type === 'post') {
+            showToast(t('woodwork'));
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+          } else if (ev.type === 'save') showToast(t('keeperSave'));
           else if (ev.type === 'full') finish(g.score[0], g.score[1]);
         }
         setFrame((f) => (f + 1) % 1000000);
@@ -130,6 +140,7 @@ function Match({ teams }: { teams: Teams }) {
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(toastTimer);
+      goalTimers.forEach(clearTimeout);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -149,7 +160,10 @@ function Match({ teams }: { teams: Teams }) {
   const viewH = Math.min(width, height);
   const c3 = useMemo(() => makeCam(viewW, viewH), [viewW, viewH]);
   const bounds = useMemo(() => camBounds(c3), [c3]);
-  const bp = project(c3, g.ball.x, g.ball.y);
+  // kamera to'pdan biroz oldinga qaraydi; golda muallifni kuzatadi
+  const hero = g.phase === 'goal' && g.phaseT > 0.7 && g.scorer != null ? g.players[g.scorer] : null;
+  const lookY = clampN(g.ball.vy * 0.35, -5, 5);
+  const bp = hero ? project(c3, hero.x, hero.y) : project(c3, g.ball.x, clampN(g.ball.y + lookY, 0, H));
   // tepada tribuna, pastda yaqin chiziq ekrandan chiqib ketmasin
   const yLo = bounds.minY + viewH / 2;
   const yHi = bounds.maxY - viewH / 2;
@@ -158,13 +172,13 @@ function Match({ teams }: { teams: Teams }) {
     y: yLo > yHi ? (yLo + yHi) / 2 : clampN(bp.Y - viewH * 0.05, yLo, yHi),
   };
   const cam = camRef.current ?? { ...target };
-  cam.x += (target.x - cam.x) * 0.1;
-  cam.y += (target.y - cam.y) * 0.08;
+  cam.x += (target.x - cam.x) * (1 - Math.exp(-5.5 * dtRef.current));
+  cam.y += (target.y - cam.y) * (1 - Math.exp(-4.5 * dtRef.current));
   camRef.current = cam;
   const camX = Math.round(cam.x * 2) / 2;
   const camY = Math.round(cam.y * 2) / 2;
 
-  const hasBall = g.ball.owner != null && g.players[g.ball.owner].team === 0;
+  const hasBall = attackingButtons(g);
   const min = minuteOf(g);
 
   return (
@@ -208,7 +222,7 @@ function Match({ teams }: { teams: Teams }) {
       </SafeAreaView>
 
       {toast && !goal && (
-        <View style={s.toastWrap} pointerEvents="none">
+        <View style={[s.toastWrap, s.toastTop]} pointerEvents="none">
           <View style={s.toast}>
             <Text style={s.toastText}>{toast}</Text>
           </View>
@@ -290,8 +304,9 @@ const s = StyleSheet.create({
   scoreText: { color: C.text, fontSize: 20, fontWeight: '900', marginHorizontal: 6 },
   clock: { color: C.accent, fontWeight: '900', fontSize: 15, marginLeft: 8 },
   toastWrap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  toast: { backgroundColor: '#000000aa', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 14 },
-  toastText: { color: '#fff', fontSize: 22, fontWeight: '900' },
+  toastTop: { justifyContent: 'flex-start', paddingTop: 52 },
+  toast: { backgroundColor: '#000000aa', paddingHorizontal: 16, paddingVertical: 6, borderRadius: 12 },
+  toastText: { color: '#fff', fontSize: 17, fontWeight: '900' },
   modal: {
     position: 'absolute',
     top: 0,

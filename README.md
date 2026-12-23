@@ -18,7 +18,7 @@ ALS/
 │   │                       league, match, player/[id]
 │   ├── src/shared/rules.ts backend bilan bir xil formulalar (+4, karta, stat, autoLineup)
 │   ├── src/components/     PlayerCard, PlayerSpriteAnimator, ui
-│   ├── src/game/           engine.ts (11x11), Pitch (sprite'lar), ControlPad, Celebration (6 xil)
+│   ├── src/game/           core (fizika), actions (zarba/pas/olish), ai (futbolchilar aqli), engine (o'yin oqimi), Stadium, ControlPad, Celebration (6 xil)
 │   ├── src/i18n/           9 til: uz, en, ru, de, pt, fr, es, zh, ja
 │   ├── assets/sprites/     sprite sheet'lar (home/away/legend) + manifest.json
 │   └── scripts/            sim-test.ts, rules-test.ts, node-hooks.mjs
@@ -44,7 +44,7 @@ ALS/
 | Scouts ($) | Oddiy $1,500 (60–74), Noyob $5,000 (72–82), Afsonaviy $15,000 (80–90); pozitsiya guruhini tanlash mumkin |
 | Agents (olmos) | Oddiy 10 (66–76), Noyob 30 (76–84), Afsonaviy 80 (84–90); karta ochilish animatsiyasi |
 | AP yo'li | 20 bosqich × 200 AP; $, olmos; 10 va 15‑bosqich o'rtacha legenda, 20‑bosqich mashhur legenda (bor bo'lsa 40 olmos); har 55 kunda noldan |
-| Boshqaruv | o'yin **landscape**: chapda joystick; **A** zarba (to'psiz: olish), **B** past pas (to'psiz, ushlab tursa: pressing), **C** oshirma pas (to'psiz: o'yinchi almashtirish) |
+| Boshqaruv | o'yin **landscape**: chapda joystick; **A** ushlab turib kuch yig'iladi, qo'yib yuborilsa zarba (to'psiz: sirpanib olish), **B** qisqa bosilsa oyoqqa pas, ushlansa bo'sh joyga pas (to'psiz, ushlab tursa: pressing), **C** oshirma pas (to'psiz: o'yinchi almashtirish). To'p kelguncha bosilsa, birinchi tegishdayoq bajariladi |
 | Chempionat | Liga ekranida "Chempionatni tanlash": Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Süper Lig (har birida 7 haqiqiy klub, raqiblar o'z klubi futbolchilari bilan). Almashtirilganda jadval 1-turdan boshlanadi; +3 ochko, $, chempionga olmos, AP va 5 kishilik bozor hamma ligada bir xil. API: `GET /leagues`, `POST /league/select` |
 | Rasm | bazadagi 287 futbolchining (257 faol + 30 legenda) hammasi haqiqiy va rasmi bor; rasmlar Wikimedia Commons'dan erkin litsenziyalar (CC BY, CC BY-SA, CC0, public domain) bilan olingan: `tools/fetch_wiki_photos.py` (Pillow kerak), mualliflar `data/photos/ATTRIBUTION.csv` va ilovadagi Sozlamalar → Rasm mualliflari. Qo'shimcha: `backend/data/photos/` ga `<ism-slug>.jpg` (masalan `erling-haaland.jpg`, `kylian-mbappe.png`) yoki `<id>.png` qo'ying; CSV `photo` ustuni ham ishlaydi. Ro'yxat: `.venv\Scripts\python tools\photo_report.py` → `data/photos/rasmlar_royxati.csv`. Yangi rasmdan keyin `POST /photos-status/rescan` (yoki serverni qayta ishga tushirish). Rasm yo'q yoki buzuq bo'lsa sprite ko'rinadi. Faqat litsenziyali rasmlar |
 
@@ -70,7 +70,7 @@ cd C:\Users\ZETTpro\Desktop\ALS
 external\sprite-gen\.venv\Scripts\python tools\sprites\make_sprites.py
 ```
 
-Harakatlar: idle, walk, sprint, dribble, shoot, tackle. Nishonlash: knee_slide, jump, arms_wide, team, corner_flag, backflip. AI sprite'lar kerak bo'lsa, kalitni o'zingiz muhit o'zgaruvchisi qilib kiritasiz (mobile kodiga yozilmaydi).
+Menyu uchun harakatlar (`player_moves`): idle, walk, sprint, dribble, shoot, tackle. O'yin ichida (`player_match`, 128x128): idle, walk, sprint, shoot, tackle, dive, header, throw, cheer. Nishonlash: knee_slide, jump, arms_wide, team, corner_flag, backflip. AI sprite'lar kerak bo'lsa, kalitni o'zingiz muhit o'zgaruvchisi qilib kiritasiz (mobile kodiga yozilmaydi).
 
 ### Claude Code Game Studios
 
@@ -105,7 +105,7 @@ npx expo start --port 8081 --lan
 - Brauzerda tezkor ko'rish: http://localhost:8081
 - To'xtatish: `Ctrl+C`. `.env` o'zgarsa Metro'ni `--clear` bilan qayta ishga tushiring.
 - Tekshiruvlar: `npx tsc --noEmit`, `npx expo lint`, `npx expo-doctor`, `npx expo export --platform android`
-- Dvigatel va qoidalar: `node --import ./scripts/node-hooks.mjs scripts/sim-test.ts 10` va `node --import ./scripts/node-hooks.mjs scripts/rules-test.ts`
+- Dvigatel va qoidalar: `node --import ./scripts/node-hooks.mjs scripts/sim-test.ts 10` (ikkinchi argument `mech`, `even`, `strong`, `bot` yoki `hard` bo'lsa faqat shu qism ishlaydi) va `node --import ./scripts/node-hooks.mjs scripts/rules-test.ts`
 
 ### 3. Windows Firewall
 

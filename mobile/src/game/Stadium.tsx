@@ -8,10 +8,10 @@ import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Defs, G, LinearGradient, Line, Path, Pattern, Rect, Stop, Text as SvgText } from 'react-native-svg';
 
-import { SpriteFrame } from '@/components/PlayerSpriteAnimator';
+import { animInfo, SpriteFrame } from '@/components/PlayerSpriteAnimator';
 import { C } from '@/theme/colors';
 
-import { GameState, GOAL_HALF, H, Sim, W } from './engine';
+import { CHARGE_TIME, type GameState, GOAL_HALF, H, PRED_DT, type Sim, W } from './engine';
 
 export type Cam = { F: number; h: number; dist: number; sin: number; cos: number };
 
@@ -175,7 +175,13 @@ export function camBounds(c: Cam): Bounds {
   };
 }
 
-/** Statik stadion: viewBox orqali kamera siljiydi, ichki shakllar qayta qurilmaydi. */
+/** Fon shu zichlikda chiziladi va kattalashtiriladi: xotira tejaladi, ko'zga sezilmaydi. */
+const BG_SCALE = 0.7;
+
+/**
+ * Statik stadion. Bir marta bo'laklarga (kafel) chiziladi, kamera harakatida faqat tayyor rasm siljiydi:
+ * har kadrda SVG qayta chizilmaydi, shuning uchun telefonda ham silliq ishlaydi.
+ */
 export const StadiumBackground = memo(function StadiumBackground({
   c,
   viewW,
@@ -189,11 +195,47 @@ export const StadiumBackground = memo(function StadiumBackground({
   camX: number;
   camY: number;
 }) {
-  const vb = `${(camX - viewW / 2).toFixed(1)} ${(camY - viewH / 2).toFixed(1)} ${viewW} ${viewH}`;
   return (
-    <Svg width={viewW} height={viewH} viewBox={vb} style={StyleSheet.absoluteFill}>
-      <StadiumShapes c={c} />
-    </Svg>
+    <View
+      pointerEvents="none"
+      style={{ position: 'absolute', left: 0, top: 0, transform: [{ translateX: viewW / 2 - camX }, { translateY: viewH / 2 - camY }] }}>
+      <StadiumTiles c={c} viewW={viewW} viewH={viewH} />
+    </View>
+  );
+});
+
+const StadiumTiles = memo(function StadiumTiles({ c, viewW, viewH }: { c: Cam; viewW: number; viewH: number }) {
+  const b = camBounds(c);
+  const x0 = Math.floor(b.minX - viewW / 2) - 2;
+  const x1 = Math.ceil(b.maxX + viewW / 2) + 2;
+  // kichik ekranda vertikal chegaralar o'rtaga yig'ilishi mumkin
+  const mid = (b.minY + b.maxY) / 2;
+  const y0 = Math.floor(Math.min(b.minY, mid - viewH / 2)) - 2;
+  const y1 = Math.ceil(Math.max(b.maxY, mid + viewH / 2)) + 2;
+  const n = Math.max(1, Math.round((x1 - x0) / viewW));
+  // 10 ga karrali o'lcham va ustma-ust tushish: bo'laklar orasida chok ko'rinmaydi
+  const tw = Math.ceil((x1 - x0) / n / 10) * 10;
+  const lap = 10;
+  const th = Math.ceil((y1 - y0) / 10) * 10;
+  return (
+    <>
+      {Array.from({ length: n }, (_, i) => (
+        <Svg
+          key={i}
+          width={(tw + lap) * BG_SCALE}
+          height={th * BG_SCALE}
+          viewBox={`${x0 + i * tw} ${y0} ${tw + lap} ${th}`}
+          style={{
+            position: 'absolute',
+            left: x0 + i * tw,
+            top: y0,
+            transformOrigin: '0 0',
+            transform: [{ scale: 1 / BG_SCALE }],
+          }}>
+          <StadiumShapes c={c} />
+        </Svg>
+      ))}
+    </>
   );
 });
 
@@ -278,45 +320,48 @@ const StadiumShapes = memo(function StadiumShapes({ c }: { c: Cam }) {
   );
 });
 
-type Look = { phase: number; t: number; anim: string; face: number };
-/** Har futbolchining animatsiya fazasi: tezlik o'zgarganda kadrlar sakramaydi, qadam uzluksiz davom etadi. */
+type Look = { phase: number; t: number; stride: number; anim: string; face: number };
+/** Har futbolchining animatsiya fazasi: qadam bosib o'tilgan masofaga bog'liq, shuning uchun oyoq sirg'anmaydi. */
 const looks = new WeakMap<Sim, Look>();
 
-function animOf(g: GameState, p: Sim, prev: string): { anim: string; fps: number } {
-  if (p.action === 'shoot') return { anim: 'shoot', fps: 16 };
-  if (p.action === 'tackle') return { anim: 'tackle', fps: 14 };
+/** Bir martalik harakatlar davomiyligi (s) va siklik harakatlarda bir metrga to'g'ri keladigan sikl ulushi. */
+const ONCE: Record<string, number> = { shoot: 0.42, tackle: 0.75, dive: 0.85, header: 0.4, throw: 0.45 };
+
+function animOf(g: GameState, p: Sim, prev: string): { anim: string; perS: number; perM: number } {
+  if (p.action) return { anim: p.action, perS: 1 / ONCE[p.action], perM: 0 };
   const sp = Math.hypot(p.vx, p.vy);
+  if (g.phase === 'goal' && g.scorer != null && g.players[g.scorer].team === p.team && !p.isGK && g.phaseT > 0.5) {
+    return { anim: 'cheer', perS: sp > 1 ? 0 : 1.4, perM: 0.26 };
+  }
   // gisterezis: yurish/yugurish/turish o'rtasida titramaydi
-  const sprintAt = prev === 'sprint' ? 5.6 : 6.6;
-  const walkAt = prev === 'idle' ? 1.1 : 0.6;
-  if (g.ball.owner === p.idx) return { anim: sp > 0.6 ? 'dribble' : 'idle', fps: sp > 0.6 ? 5 + sp * 0.9 : 5 };
-  if (sp > sprintAt) return { anim: 'sprint', fps: 3 + sp * 1.05 };
-  if (sp > walkAt) return { anim: 'walk', fps: 3 + sp * 1.6 };
-  return { anim: 'idle', fps: 5 };
+  const sprintAt = prev === 'sprint' ? 3.6 : 4.4;
+  const walkAt = prev === 'idle' ? 0.9 : 0.5;
+  if (sp <= walkAt) return { anim: 'idle', perS: 0.8, perM: 0 };
+  if (sp > sprintAt) return { anim: 'sprint', perS: 0, perM: 0.25 };
+  return { anim: 'walk', perS: 0.15, perM: 0.38 };
 }
 
 function lookOf(g: GameState, p: Sim) {
   let l = looks.get(p);
   if (!l) {
-    l = { phase: p.idx * 1.7, t: g.time, anim: 'idle', face: p.team === 0 ? 1 : -1 };
+    l = { phase: p.idx * 1.7, t: g.clock, stride: p.stride, anim: 'idle', face: p.team === 0 ? 1 : -1 };
     looks.set(p, l);
   }
-  const dt = Math.max(0, Math.min(0.1, g.time - l.t));
-  l.t = g.time;
-  const { anim, fps } = animOf(g, p, l.anim);
-  if (anim !== l.anim && (anim === 'shoot' || anim === 'tackle')) l.phase = 0;
+  const dt = Math.max(0, Math.min(0.1, g.clock - l.t));
+  const moved = Math.max(0, Math.min(1, p.stride - l.stride));
+  l.t = g.clock;
+  l.stride = p.stride;
+  const { anim, perS, perM } = animOf(g, p, l.anim);
+  const once = anim in ONCE;
+  const frames = animInfo('match', anim).frames;
+  if (anim !== l.anim && once) l.phase = 0;
   l.anim = anim;
-  l.phase += dt * fps;
-  // ekranda o'ng = -vy; burilish faqat aniq harakatda (titramaslik uchun)
-  const vxScreen = -p.vy;
-  if (vxScreen > 0.8) l.face = 1;
-  else if (vxScreen < -0.8) l.face = -1;
-  else if (Math.hypot(p.vx, p.vy) < 0.4) {
-    // turgan futbolchi to'pga qaraydi
-    const toBall = p.y - g.ball.y;
-    if (Math.abs(toBall) > 1.5) l.face = toBall > 0 ? 1 : -1;
-  }
-  return { anim, frame: Math.floor(l.phase), face: l.face };
+  l.phase += dt * perS + moved * perM; // 1 = to'liq sikl
+  if (once) l.phase = Math.min(l.phase, 0.99); // bir martalik harakat oxirgi kadrda to'xtaydi
+  // ekranda o'ng = -y; qaragan tomoni bo'yicha buriladi
+  if (p.hy < -0.25) l.face = 1;
+  else if (p.hy > 0.25) l.face = -1;
+  return { anim, frame: Math.floor((l.phase % 1) * frames), face: l.face };
 }
 
 /** Futbolchilar, soyalar va to'p: chuqurlik bo'yicha tartiblangan, ekran koordinatalarida. */
@@ -337,7 +382,21 @@ export function StadiumEntities({
   const bz = project(c, ball.x, ball.y, ball.z + 0.11);
   const order = [...g.players].sort((a, b) => a.x - b.x);
   const ballDrawn = { v: false };
+  const spin = (ball.x - ball.y) * 2.2;
   const items: React.ReactNode[] = [];
+  // oshirma pas tushadigan joy belgisi
+  if (ball.owner == null && ball.z > 1.2 && !ball.shot && g.pred.length) {
+    const i = g.pred.findIndex((q, n) => n > 0 && q.z <= 0.15);
+    if (i * PRED_DT > 0.15) {
+      const q = project(c, g.pred[i].x, g.pred[i].y);
+      items.push(
+        <View
+          key="land"
+          style={[styles.abs, styles.landing, { left: q.X + ox - q.k * 0.9, top: q.Y + oy - q.k * 0.9, width: q.k * 1.8, height: q.k * 1.8, borderRadius: q.k * 0.9 }]}
+        />,
+      );
+    }
+  }
   const drawBall = () => {
     ballDrawn.v = true;
     const r = Math.max(3.2, bg.k * 0.24);
@@ -349,7 +408,9 @@ export function StadiumEntities({
       <View
         key="b"
         style={[styles.abs, styles.ball, { left: bz.X + ox - r, top: bz.Y + oy - r * 2, width: r * 2, height: r * 2, borderRadius: r }]}>
-        <View style={[styles.ballPatch, { width: r * 0.8, height: r * 0.8, borderRadius: r, left: r * 0.5, top: r * 0.45 }]} />
+        {/* aylanayotgan to'p: dog'lar yurilgan yo'lga qarab siljiydi */}
+        <View style={[styles.ballPatch, { width: r * 0.8, height: r * 0.8, borderRadius: r, left: r * (0.6 + 0.9 * Math.sin(spin)), top: r * (0.6 + 0.5 * Math.cos(spin * 0.8)) }]} />
+        <View style={[styles.ballPatch, { width: r * 0.6, height: r * 0.6, borderRadius: r, left: r * (0.7 - 0.9 * Math.sin(spin)), top: r * (0.7 - 0.6 * Math.cos(spin * 0.8)) }]} />
       </View>,
     );
   };
@@ -361,6 +422,8 @@ export function StadiumEntities({
     const Y = q.Y + oy;
     const spr = q.k * 3.9;
     const { anim, frame, face } = lookOf(g, p);
+    // darvozabon sakrashi: gavda yerdan ko'tariladi
+    const air = p.action === 'dive' ? Math.sin(Math.PI * Math.min(1, 1 - p.diveT / 0.75)) : 0;
     items.push(
       <View key={p.idx} style={[styles.abs, { left: X, top: Y }]} pointerEvents="none">
         {/* yumshoq soya (projektorlardan qiya) */}
@@ -383,21 +446,32 @@ export function StadiumEntities({
             style={[
               styles.abs,
               styles.ring,
-              { left: -q.k * 0.85, top: -q.k * 0.3, width: q.k * 1.7, height: q.k * 0.6, borderRadius: q.k },
+              { left: -q.k * 0.85, top: -q.k * 0.85, width: q.k * 1.7, height: q.k * 1.7, borderRadius: q.k * 0.85 },
             ]}
           />
         ) : null}
         <SpriteFrame
-          sheet="moves"
-          kit={p.team === 0 ? 'home' : 'away'}
+          sheet="match"
+          kit={p.isGK ? 'legend' : p.team === 0 ? 'home' : 'away'}
           anim={anim}
           frame={frame}
           size={spr}
           flip={face < 0}
-          style={{ position: 'absolute', left: -spr / 2, top: -spr * 0.96 }}
+          style={{ position: 'absolute', left: -spr / 2, top: -spr * 0.96 - air * q.k * 0.7 }}
         />
         {isMe ? (
           <>
+            {g.charge?.btn === 'a' ? (
+              <View style={[styles.power, { top: -spr * 0.98 - 36 }]}>
+                <View
+                  style={{
+                    height: '100%',
+                    width: `${Math.min(1, g.charge.t / CHARGE_TIME) * 100}%`,
+                    backgroundColor: g.charge.t / CHARGE_TIME > 0.88 ? C.danger : g.charge.t / CHARGE_TIME > 0.5 ? C.gold : C.accent,
+                  }}
+                />
+              </View>
+            ) : null}
             <View style={[styles.marker, { top: -spr * 0.98 - 10, left: -6 }]} />
             <Text numberOfLines={1} style={[styles.name, { top: -spr * 0.98 - 26 }]}>
               {p.number} {p.name}
@@ -446,9 +520,22 @@ export function MiniMap({ g, homeColor, awayColor }: { g: GameState; homeColor: 
 const styles = StyleSheet.create({
   abs: { position: 'absolute' },
   shadow: { backgroundColor: '#00000048' },
-  ring: { borderWidth: 2.5, borderColor: C.accent, backgroundColor: '#3DF5A030' },
+  // yerdagi aylana: tik doira perspektivada yassilanadi
+  ring: { transform: [{ scaleY: 0.36 }], borderWidth: 3, borderColor: C.accent, backgroundColor: '#3DF5A030' },
   ball: { backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#1f2937', overflow: 'hidden' },
   ballPatch: { position: 'absolute', backgroundColor: '#1f2937' },
+  landing: { transform: [{ scaleY: 0.36 }], borderWidth: 3, borderColor: '#ffffffcc', backgroundColor: '#ffffff26' },
+  power: {
+    position: 'absolute',
+    left: -30,
+    width: 60,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#fff',
+    backgroundColor: '#000a',
+    overflow: 'hidden',
+  },
   marker: {
     position: 'absolute',
     width: 0,
