@@ -2,7 +2,7 @@ import { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ApiError } from '@/api/client';
+import { API_URL, type ApiError } from '@/api/client';
 import { errorKey } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
 import { C } from '@/theme/colors';
@@ -65,7 +65,7 @@ export function ErrorView({ error, onRetry }: { error: ApiError | null; onRetry:
       <Text style={styles.errTitle}>{t('errorTitle')}</Text>
       {key !== 'errorTitle' && <Text style={styles.dim}>{t(key)}</Text>}
       {error?.code === 'network' || error?.code === 'config' ? (
-        <Text style={[styles.dim, { fontSize: 12 }]}>{process.env.EXPO_PUBLIC_API_URL || '—'}</Text>
+        <Text style={[styles.dim, { fontSize: 12 }]}>{API_URL || '—'}</Text>
       ) : null}
       <Button title={t('retry')} onPress={onRetry} style={{ marginTop: 16, minWidth: 160 }} />
     </View>

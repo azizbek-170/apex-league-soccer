@@ -1,5 +1,8 @@
-// Yagona API klient. Manzil faqat EXPO_PUBLIC_API_URL dan olinadi:
-// release APK'da Metro hostiga yoki localhost'ga suyanmaymiz.
+// Yagona API klient. Release APK'da manzil faqat EXPO_PUBLIC_API_URL dan olinadi.
+// Expo Go'da (dev) backend Metro bilan bitta kompyuterda ishlaydi, shuning uchun
+// kompyuter IP'si o'zgarsa ham ulanish uzilmasligi uchun Metro IP'si ishlatiladi.
+import Constants from 'expo-constants';
+
 import { getDeviceId } from '@/lib/device';
 
 import type {
@@ -21,7 +24,18 @@ import type {
   ScoutGroup,
 } from './types';
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+const LAN_API = /^http:\/\/\d+(?:\.\d+){3}:(\d+)$/;
+
+function resolveApiUrl(): string {
+  const fromEnv = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+  if (!__DEV__) return fromEnv;
+  // Faqat uy tarmog'idagi (http://IP:port) manzil almashtiriladi; domen o'zgarmaydi.
+  const port = fromEnv ? LAN_API.exec(fromEnv)?.[1] : '8010';
+  const host = Constants.expoConfig?.hostUri?.split(':')[0];
+  return port && host && /^\d+(\.\d+){3}$/.test(host) ? `http://${host}:${port}` : fromEnv;
+}
+
+export const API_URL = resolveApiUrl();
 
 /** Rasm manzili: nisbiy yo'l bo'lsa API serverdan olinadi. */
 export function photoSource(url: string | null | undefined): string | null {
