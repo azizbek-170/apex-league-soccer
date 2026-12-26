@@ -1,0 +1,386 @@
+// Stadion: maydon, chiziqlar, darvozalar, reklama ekranlari va tribunalar. Hammasi kodda chizilgan (original),
+// geometriya birlashtirilgan: butun stadion o'n nechta chizish buyrug'i.
+import * as THREE from 'three';
+
+import { GOAL_HALF, GOAL_HEIGHT, H, W } from '@/game/core';
+
+const HX = H / 2;
+const HZ = W / 2;
+
+function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) {
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  draw(cv.getContext('2d')!);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Takrorlanadigan "tasodif": stadion har safar bir xil. */
+function seeded(seed: number) {
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+}
+
+class Flat {
+  pos: number[] = [];
+  col: number[] = [];
+
+  quad(p: number[][], color?: THREE.Color) {
+    for (const i of [0, 1, 2, 0, 2, 3]) {
+      this.pos.push(p[i][0], 0, p[i][1]);
+      if (color) this.col.push(color.r, color.g, color.b);
+    }
+  }
+
+  rect(x0: number, z0: number, x1: number, z1: number, color?: THREE.Color) {
+    this.quad([[x0, z0], [x0, z1], [x1, z1], [x1, z0]], color);
+  }
+
+  arc(cx: number, cz: number, r: number, a0: number, a1: number, w: number) {
+    const n = Math.max(6, Math.round(Math.abs(a1 - a0) * 10));
+    for (let i = 0; i < n; i++) {
+      const a = a0 + ((a1 - a0) * i) / n;
+      const b = a0 + ((a1 - a0) * (i + 1)) / n;
+      const q = (t: number, rr: number) => [cx + Math.cos(t) * rr, cz + Math.sin(t) * rr];
+      this.quad([q(a, r + w / 2), q(a, Math.max(0, r - w / 2)), q(b, Math.max(0, r - w / 2)), q(b, r + w / 2)]);
+    }
+  }
+
+  build() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    if (this.col.length) g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    return g;
+  }
+}
+
+function pitch(group: THREE.Group, aniso: number) {
+  const rnd = seeded(7);
+  const grain = canvas(256, 256, (c) => {
+    c.fillStyle = '#e4e4e4';
+    c.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 9000; i++) {
+      const v = 190 + Math.floor(rnd() * 65);
+      c.fillStyle = `rgba(${v},${v},${v},.55)`;
+      c.fillRect(rnd() * 256, rnd() * 256, 1.5, 2 + rnd() * 5);
+    }
+  });
+  grain.anisotropy = aniso;
+  const grass = new Flat();
+  const N = 20;
+  const light = new THREE.Color('#62ad45');
+  const dark = new THREE.Color('#428c35');
+  const edge = new THREE.Color('#2f6f2b');
+  grass.rect(-HX - 14, -HZ - 9, HX + 14, HZ + 40, edge);
+  for (let i = 0; i < N; i++) {
+    const x0 = -HX + (H * i) / N;
+    // chetdagi yo'laklar maydondan 3 m tashqariga chiqadi
+    grass.rect(i === 0 ? x0 - 3 : x0, -HZ - 3, i === N - 1 ? HX + 3 : x0 + H / N, HZ + 3, i % 2 ? light : dark);
+  }
+  const g = grass.build();
+  const pos = g.getAttribute('position');
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uv[i * 2] = pos.getX(i) / 5;
+    uv[i * 2 + 1] = pos.getZ(i) / 5;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const ground = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: grain, vertexColors: true, depthWrite: false }));
+  ground.renderOrder = -10;
+  group.add(ground);
+
+  const L = new Flat();
+  const w = 0.13;
+  const line = (x0: number, z0: number, x1: number, z1: number) =>
+    L.rect(Math.min(x0, x1) - w / 2, Math.min(z0, z1) - w / 2, Math.max(x0, x1) + w / 2, Math.max(z0, z1) + w / 2);
+  line(-HX, -HZ, HX, -HZ);
+  line(-HX, HZ, HX, HZ);
+  line(-HX, -HZ, -HX, HZ);
+  line(HX, -HZ, HX, HZ);
+  line(0, -HZ, 0, HZ);
+  L.arc(0, 0, 9.15, 0, Math.PI * 2, w);
+  L.arc(0, 0, 0.12, 0, Math.PI * 2, 0.24);
+  for (const s of [-1, 1]) {
+    const x = s * HX;
+    for (const [half, depth] of [[20.15, 16.5], [9.16, 5.5]]) {
+      line(x, -half, x - s * depth, -half);
+      line(x, half, x - s * depth, half);
+      line(x - s * depth, -half, x - s * depth, half);
+    }
+    const spot = x - s * 11;
+    L.arc(spot, 0, 0.12, 0, Math.PI * 2, 0.24);
+    const a = Math.acos(5.5 / 9.15);
+    const mid = s > 0 ? Math.PI : 0;
+    L.arc(spot, 0, 9.15, mid - a, mid + a, w);
+    for (const z of [-1, 1]) {
+      const from = s > 0 ? (z > 0 ? Math.PI : Math.PI / 2) : z > 0 ? -Math.PI / 2 : 0;
+      L.arc(x, z * HZ, 1, from, from + Math.PI / 2, w);
+    }
+  }
+  const lines = new THREE.Mesh(L.build(), new THREE.MeshBasicMaterial({ color: '#f4f8f2', depthWrite: false, side: THREE.DoubleSide }));
+  lines.renderOrder = -9;
+  group.add(lines);
+}
+
+function goals(group: THREE.Group) {
+  const white = new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#777777' });
+  const pts: number[] = [];
+  const seg = (a: number[], b: number[]) => pts.push(...a, ...b);
+  for (const s of [-1, 1]) {
+    const x = s * HX;
+    const bar = (len: number, px: number, py: number, pz: number, rot: 'x' | 'y') => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, len, 8), white);
+      m.position.set(px, py, pz);
+      if (rot === 'x') m.rotation.x = Math.PI / 2;
+      m.updateMatrix();
+      m.matrixAutoUpdate = false;
+      group.add(m);
+    };
+    bar(GOAL_HEIGHT, x, GOAL_HEIGHT / 2, -GOAL_HALF, 'y');
+    bar(GOAL_HEIGHT, x, GOAL_HEIGHT / 2, GOAL_HALF, 'y');
+    bar(GOAL_HALF * 2 + 0.12, x, GOAL_HEIGHT, 0, 'x');
+    const back = x + s * 2;
+    const topX = x + s * 0.9;
+    const step = 0.24;
+    for (let z = -GOAL_HALF; z <= GOAL_HALF + 0.01; z += step) {
+      seg([x, GOAL_HEIGHT, z], [topX, GOAL_HEIGHT, z]);
+      seg([topX, GOAL_HEIGHT, z], [back, 0, z]);
+    }
+    for (let i = 0; i <= 10; i++) {
+      const k = i / 10;
+      const px = topX + (back - topX) * (1 - k);
+      const y = GOAL_HEIGHT * k;
+      seg([px, y, -GOAL_HALF], [px, y, GOAL_HALF]);
+      for (const z of [-GOAL_HALF, GOAL_HALF]) seg([x, y, z], [px, y, z]);
+    }
+    for (const z of [-GOAL_HALF, GOAL_HALF])
+      for (let i = 1; i < 8; i++) {
+        const k = i / 8;
+        const px = x + (back - x) * k;
+        const lim = (topX - x) / (back - x);
+        seg([px, 0, z], [px, k < lim ? GOAL_HEIGHT : (GOAL_HEIGHT * (1 - k)) / (1 - lim), z]);
+      }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const net = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.42, depthWrite: false }));
+  net.renderOrder = 6;
+  group.add(net);
+}
+
+type PathPt = { x: number; z: number; nx: number; nz: number; d: number };
+
+/** Maydon atrofidagi yumaloq burchakli yo'l. near = faqat kamera tomoni. */
+function path(near: boolean): PathPt[] {
+  const ax = HX + 7;
+  const az = HZ + 6;
+  const r = 9;
+  const out: PathPt[] = [];
+  const add = (x: number, z: number, nx: number, nz: number) => {
+    const p = out[out.length - 1];
+    out.push({ x, z, nx, nz, d: p ? p.d + Math.hypot(x - p.x, z - p.z) : 0 });
+  };
+  const corner = (cx: number, cz: number, a0: number) => {
+    for (let i = 0; i <= 6; i++) {
+      const a = a0 + ((Math.PI / 2) * i) / 6;
+      add(cx + Math.cos(a) * r, cz + Math.sin(a) * r, Math.cos(a), Math.sin(a));
+    }
+  };
+  if (near) {
+    corner(ax - r, az - r, 0);
+    corner(-ax + r, az - r, Math.PI / 2);
+  } else {
+    add(-ax, az - r, -1, 0);
+    corner(-ax + r, -az + r, Math.PI);
+    corner(ax - r, -az + r, Math.PI * 1.5);
+    add(ax, az - r, 1, 0);
+  }
+  return out;
+}
+
+/** Profilni (chetga, balandlik) yo'l bo'ylab sudrab sirt hosil qiladi. */
+function sweep(pts: PathPt[], a: [number, number], b: [number, number], mat: THREE.Material, uScale: number, vRep: number, dim: [number, number] = [1, 1]) {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  pts.forEach((p, i) => {
+    [a, b].forEach(([o, y], k) => {
+      pos.push(p.x + p.nx * o, y, p.z + p.nz * o);
+      uv.push(p.d / uScale, k * vRep);
+      col.push(dim[k], dim[k], dim[k]);
+    });
+    if (i) {
+      const q = (i - 1) * 2;
+      idx.push(q, q + 2, q + 1, q + 2, q + 3, q + 1);
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return new THREE.Mesh(g, mat);
+}
+
+function crowdTexture(aniso: number) {
+  const rnd = seeded(42);
+  const cloth = ['#2a5fd8', '#2a5fd8', '#2a5fd8', '#cfd6e4', '#cfd6e4', '#1c2333', '#30384d', '#3b4258', '#a33531', '#c9973a', '#6b7280', '#56617a'];
+  const skin = ['#f0c6a2', '#dfa980', '#c48a60', '#8f5c39'];
+  const t = canvas(1024, 512, (c) => {
+    const rows = 14;
+    const rh = 512 / rows;
+    for (let j = 0; j < rows; j++) {
+      const y = j * rh;
+      c.fillStyle = '#141a28';
+      c.fillRect(0, y, 1024, rh);
+      c.fillStyle = '#26304a';
+      c.fillRect(0, y + rh * 0.86, 1024, rh * 0.14);
+      const n = 40;
+      for (let i = 0; i < n; i++) {
+        if (rnd() < 0.06) continue; // bo'sh o'rindiq
+        const x = ((i + 0.5) * 1024) / n + (rnd() - 0.5) * 7;
+        const up = rnd() * 6;
+        const k = 0.65 + rnd() * 0.35;
+        const col = new THREE.Color(cloth[Math.floor(rnd() * cloth.length)]).multiplyScalar(k);
+        c.fillStyle = '#' + col.getHexString();
+        c.beginPath();
+        c.roundRect(x - 9, y + 17 - up, 18, 22, 6);
+        c.fill();
+        const s = skin[Math.floor(rnd() * 4)];
+        if (rnd() < 0.18) {
+          c.strokeStyle = s; // qo'lini ko'targanlar
+          c.lineWidth = 3;
+          c.beginPath();
+          c.moveTo(x - 8, y + 20 - up);
+          c.lineTo(x - 11, y + 4 - up);
+          c.moveTo(x + 8, y + 20 - up);
+          c.lineTo(x + 11, y + 4 - up);
+          c.stroke();
+        }
+        c.fillStyle = s;
+        c.beginPath();
+        c.arc(x, y + 12 - up, 5.6, 0, 7);
+        c.fill();
+        c.fillStyle = rnd() < 0.2 ? '#2f6bff' : '#1c1410';
+        c.beginPath();
+        c.arc(x, y + 10.5 - up, 5.8, Math.PI, 0);
+        c.fill();
+      }
+    }
+  });
+  t.anisotropy = aniso;
+  return t;
+}
+
+function boardTexture(aniso: number) {
+  const items: [string, string, string][] = [
+    ['APEX LEAGUE', '#0d1b4c', '#ffffff'],
+    ['ALS', '#3df5a0', '#07251a'],
+    ['PLAY FAIR', '#101522', '#ffc94a'],
+    ['APEX LEAGUE SOCCER', '#5b21b6', '#ffffff'],
+    ['GOAL!', '#c81e4a', '#ffffff'],
+    ['ALS 2026', '#0b1020', '#3df5a0'],
+  ];
+  const t = canvas(2048, 64, (c) => {
+    const w = 2048 / items.length;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = '900 40px sans-serif';
+    items.forEach(([label, bg, fg], i) => {
+      c.fillStyle = bg;
+      c.fillRect(i * w, 0, w + 1, 64);
+      c.fillStyle = fg;
+      c.fillText(label, (i + 0.5) * w, 34, w - 30);
+    });
+  });
+  t.anisotropy = aniso;
+  return t;
+}
+
+export type Stadium = {
+  group: THREE.Group;
+  /** Kamera tomonidagi tribuna: faqat takrorda ko'rinadi. */
+  near: THREE.Group;
+  /** Har kadr: reklama siljiydi, golda muxlislar sakraydi. */
+  tick: (time: number, excited: boolean) => void;
+};
+
+export function makeStadium(maxAniso: number): Stadium {
+  const aniso = Math.min(4, maxAniso);
+  const group = new THREE.Group();
+  const near = new THREE.Group();
+  pitch(group, aniso);
+  goals(group);
+
+  const crowd = crowdTexture(aniso);
+  const boards = boardTexture(aniso);
+  const side = THREE.DoubleSide;
+  const mCrowd = new THREE.MeshBasicMaterial({ map: crowd, vertexColors: true, side });
+  const mBoard = new THREE.MeshBasicMaterial({ map: boards, side });
+  const mWall = new THREE.MeshBasicMaterial({ color: '#1b2438', side });
+  const mRoof = new THREE.MeshBasicMaterial({ color: '#0d1322', side });
+  for (const [g, pts] of [[group, path(false)], [near, path(true)]] as const) {
+    g.add(
+      sweep(pts, [0, 0], [0, 1.5], mWall, 1, 1),
+      sweep(pts, [0.2, 1.5], [14, 9], mCrowd, 24, 0.72, [0.92, 0.72]),
+      sweep(pts, [14, 9], [14, 10.4], mBoard, 60, 1),
+      sweep(pts, [14.2, 10.4], [28, 22], mCrowd, 24, 0.8, [0.62, 0.36]),
+      sweep(pts, [28, 22], [28, 28], mRoof, 1, 1),
+      sweep(pts, [28, 28], [10, 30], mRoof, 1, 1),
+    );
+  }
+  // maydon chetidagi reklama ekranlari
+  const strip = (x0: number, z0: number, x1: number, z1: number) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.95), mBoard);
+    const uv = m.geometry.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setX(i, (uv.getX(i) * len) / 48);
+    m.position.set((x0 + x1) / 2, 0.475, (z0 + z1) / 2);
+    m.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+    return m;
+  };
+  group.add(strip(-HX - 2, -HZ - 4, HX + 2, -HZ - 4));
+  for (const s of [-1, 1])
+    for (const z of [-1, 1]) {
+      const a = z * (GOAL_HALF + 2);
+      const b = z * (HZ + 2);
+      const p = Math.min(a, b);
+      const q = Math.max(a, b);
+      // matn maydon ichidan to'g'ri o'qilsin
+      group.add(s < 0 ? strip(-HX - 4, q, -HX - 4, p) : strip(HX + 4, p, HX + 4, q));
+    }
+  near.add(strip(HX + 2, HZ + 4, -HX - 2, HZ + 4));
+
+  // projektorlar
+  const glow = canvas(64, 64, (c) => {
+    const g = c.createRadialGradient(32, 32, 2, 32, 32, 32);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.25, '#dfe9ffcc');
+    g.addColorStop(1, '#dfe9ff00');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+  });
+  const mGlow = new THREE.SpriteMaterial({ map: glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  for (const x of [-60, -30, 0, 30, 60]) {
+    const s = new THREE.Sprite(mGlow);
+    s.position.set(x, 31, -HZ - 18);
+    s.scale.setScalar(10);
+    group.add(s);
+  }
+  near.visible = false;
+  group.add(near);
+  return {
+    group,
+    near,
+    tick(time, excited) {
+      boards.offset.x = (time * 0.012) % 1;
+      crowd.offset.y = excited ? Math.abs(Math.sin(time * 7)) * 0.012 : 0;
+    },
+  };
+}

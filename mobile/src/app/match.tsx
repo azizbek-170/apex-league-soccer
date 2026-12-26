@@ -3,10 +3,11 @@
 // shuning uchun React Compiler memoizatsiyasi bu faylda o'chirilgan.
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/api/client';
 import type { MatchMode, MatchReward, Player } from '@/api/types';
@@ -15,6 +16,7 @@ import { Celebration } from '@/game/Celebration';
 import { ControlPad, emptyPad, type PadState } from '@/game/ControlPad';
 import { attackingButtons, createGame, type GameState, H, type Input, minuteOf, step } from '@/game/engine';
 import { camBounds, makeCam, MiniMap, project, StadiumBackground, StadiumEntities } from '@/game/Stadium';
+import Match3D, { type Match3DText, type Perf } from '@/game3d/Match3D';
 import { useAsync } from '@/hooks/useAsync';
 import { errorKey } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -34,6 +36,7 @@ export default function MatchScreen() {
   const { t } = useI18n();
   const params = useLocalSearchParams<{ mode?: string }>();
   const mode: MatchMode = params.mode === 'league' ? 'league' : 'quick';
+  const [flat, setFlat] = useState(false); // WebGL yo'q telefonlar uchun eski 2D ko'rinish
   const teams = useAsync<Teams>(
     async () => {
       const [home, opp, me] = await Promise.all([api.matchLineup(), api.opponent(mode), api.me()]);
@@ -59,7 +62,107 @@ export default function MatchScreen() {
         <Button title={t('backHome')} variant="ghost" onPress={() => router.back()} style={{ margin: 20 }} />
       </View>
     );
-  return <Match teams={teams.data} />;
+  return flat ? <Match teams={teams.data} /> : <MatchWorld teams={teams.data} onFail={() => setFlat(true)} />;
+}
+
+/** 3D o'yin (WebView ichida WebGL) va uning ustidagi native natija ekrani. */
+function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
+  const { t } = useI18n();
+  const inset = useSafeAreaInsets();
+  const [ready, setReady] = useState(false);
+  const [score, setScore] = useState<[number, number] | null>(null);
+  const text = useMemo<Match3DText>(
+    () => ({
+      kickoff: t('kickoff'), half: t('half'), corner: t('corner'), throwIn: t('throwIn'), goalKick: t('goalKick'), woodwork: t('woodwork'),
+      keeperSave: t('keeperSave'), goal: t('goal'), replay: t('replay'), hint: t('goalsHint'), pause: t('pause'), resume: t('resume'), quit: t('quit'),
+      btnShoot: t('btnShoot'), btnPass: t('btnPass'), btnLob: t('btnLob'), btnTackle: t('btnTackle'), btnPress: t('btnPress'), btnSwitch: t('btnSwitch'),
+    }),
+    [t],
+  );
+  return (
+    <View style={s.root}>
+      <StatusBar hidden />
+      <Match3D
+        dom={{ scrollEnabled: false, style: { flex: 1, backgroundColor: '#070b18' } }}
+        home={teams.home}
+        homeFormation={teams.homeFormation}
+        away={teams.away}
+        awayFormation={teams.awayFormation}
+        teamName={teams.teamName}
+        opponentName={teams.opponentName}
+        text={text}
+        inset={{ left: inset.left, right: inset.right, top: inset.top }}
+        onReady={async () => setReady(true)}
+        onFail={async (reason) => {
+          console.warn('[ALS 3D] WebGL ishga tushmadi, 2D ga qaytildi:', reason);
+          onFail();
+        }}
+        onFinish={async (a, b) => setScore([a, b])}
+        onQuit={async () => router.back()}
+        onBuzz={async (kind) => {
+          if (kind === 'goal') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          else if (kind === 'heavy') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+          else Haptics.selectionAsync().catch(() => {});
+        }}
+        onPerf={async (p: Perf) => {
+          if (__DEV__) console.log('[ALS 3D]', JSON.stringify(p));
+        }}
+      />
+      {!ready && (
+        <View style={s.cover}>
+          <Loading />
+        </View>
+      )}
+      {score && <ResultView score={score} mode={teams.mode} />}
+    </View>
+  );
+}
+
+/** O'yin tugadi: hisob serverga yuboriladi va mukofot ko'rsatiladi. */
+function ResultView({ score: [gf, ga], mode }: { score: [number, number]; mode: MatchMode }) {
+  const { t } = useI18n();
+  const [result, setResult] = useState<MatchReward | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const submit = useCallback(async () => {
+    setSubmitError(null);
+    try {
+      setResult(await api.submitMatch(gf, ga, mode));
+    } catch (e) {
+      setSubmitError(t(errorKey(e)));
+    }
+  }, [gf, ga, mode, t]);
+  const sent = useRef(false);
+  useEffect(() => {
+    if (sent.current) return; // natija faqat bir marta yuboriladi
+    sent.current = true;
+    submit();
+  }, [submit]);
+  return (
+    <View style={s.modal}>
+      <Text style={s.modalTitle}>{t('fullTime')}</Text>
+      <Text style={s.final}>
+        {gf} : {ga}
+      </Text>
+      <Text style={[s.outcome, { color: gf > ga ? C.accent : gf === ga ? C.gold : C.danger }]}>
+        {gf > ga ? t('win') : gf === ga ? t('draw') : t('loss')}
+      </Text>
+      {result ? (
+        <>
+          <Text style={s.reward}>{t('reward', { n: result.dollars.toLocaleString('en-US'), g: result.diamonds, x: result.ap })}</Text>
+          {result.points > 0 ? <Text style={s.points}>{t('points', { p: result.points })}</Text> : null}
+          {result.champion ? <Text style={s.champion}>🏆 {t('champion', { g: result.diamonds })}</Text> : null}
+        </>
+      ) : submitError ? (
+        <>
+          <Text style={[s.reward, { color: C.danger }]}>{submitError}</Text>
+          <Button title={t('retry')} variant="ghost" onPress={submit} style={s.modalBtn} />
+        </>
+      ) : (
+        <Text style={s.reward}>{t('submitting')}</Text>
+      )}
+      <Button title={t('backHome')} onPress={() => router.back()} style={s.modalBtn} />
+    </View>
+  );
 }
 
 function Match({ teams }: { teams: Teams }) {
@@ -73,8 +176,6 @@ function Match({ teams }: { teams: Teams }) {
   const [paused, setPaused] = useState(false);
   const [goal, setGoal] = useState<{ kind: number; scorer: string; mine: boolean } | null>(null);
   const [toast, setToast] = useState<string | null>(t('kickoff'));
-  const [result, setResult] = useState<MatchReward | null>(null);
-  const [submitError, setSubmitError] = useState<string | null>(null);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
 
@@ -98,7 +199,7 @@ function Match({ teams }: { teams: Teams }) {
 
     const loop = () => {
       const now = Date.now();
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const dt = Math.min(0.25, (now - last) / 1000);
       last = now;
       const g = gameRef.current;
       if (!pausedRef.current && !g.finished) {
@@ -113,7 +214,7 @@ function Match({ teams }: { teams: Teams }) {
         };
         pad.a = pad.b = pad.c = false;
         // fizikani kichik qadamlarda hisoblaymiz
-        const n = dt > 0.02 ? 3 : 2;
+        const n = Math.max(2, Math.ceil(dt / 0.0125));
         for (let i = 0; i < n; i++) step(g, dt / n, input);
         dtRef.current = dt;
         for (const ev of g.events.splice(0)) {
@@ -130,7 +231,6 @@ function Match({ teams }: { teams: Teams }) {
             showToast(t('woodwork'));
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
           } else if (ev.type === 'save') showToast(t('keeperSave'));
-          else if (ev.type === 'full') finish(g.score[0], g.score[1]);
         }
         setFrame((f) => (f + 1) % 1000000);
       }
@@ -144,15 +244,6 @@ function Match({ teams }: { teams: Teams }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const finish = async (gf: number, ga: number) => {
-    setSubmitError(null);
-    try {
-      setResult(await api.submitMatch(gf, ga, teams.mode));
-    } catch (e) {
-      setSubmitError(t(errorKey(e)));
-    }
-  };
 
   const g = gameRef.current;
   // teleko'rsatuv kamerasi: tribunadan qiya ko'rinish, to'pni silliq kuzatadi
@@ -243,30 +334,7 @@ function Match({ teams }: { teams: Teams }) {
       )}
 
       {g.finished && (
-        <View style={s.modal}>
-          <Text style={s.modalTitle}>{t('fullTime')}</Text>
-          <Text style={s.final}>
-            {g.score[0]} : {g.score[1]}
-          </Text>
-          <Text style={[s.outcome, { color: g.score[0] > g.score[1] ? C.accent : g.score[0] === g.score[1] ? C.gold : C.danger }]}>
-            {g.score[0] > g.score[1] ? t('win') : g.score[0] === g.score[1] ? t('draw') : t('loss')}
-          </Text>
-          {result ? (
-            <>
-              <Text style={s.reward}>{t('reward', { n: result.dollars.toLocaleString('en-US'), g: result.diamonds, x: result.ap })}</Text>
-              {result.points > 0 ? <Text style={s.points}>{t('points', { p: result.points })}</Text> : null}
-              {result.champion ? <Text style={s.champion}>🏆 {t('champion', { g: result.diamonds })}</Text> : null}
-            </>
-          ) : submitError ? (
-            <>
-              <Text style={[s.reward, { color: C.danger }]}>{submitError}</Text>
-              <Button title={t('retry')} variant="ghost" onPress={() => finish(g.score[0], g.score[1])} style={s.modalBtn} />
-            </>
-          ) : (
-            <Text style={s.reward}>{t('submitting')}</Text>
-          )}
-          <Button title={t('backHome')} onPress={() => router.back()} style={s.modalBtn} />
-        </View>
+        <ResultView score={[g.score[0], g.score[1]]} mode={teams.mode} />
       )}
     </View>
   );
@@ -307,6 +375,7 @@ const s = StyleSheet.create({
   toastTop: { justifyContent: 'flex-start', paddingTop: 52 },
   toast: { backgroundColor: '#000000aa', paddingHorizontal: 16, paddingVertical: 6, borderRadius: 12 },
   toastText: { color: '#fff', fontSize: 17, fontWeight: '900' },
+  cover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#070b18' },
   modal: {
     position: 'absolute',
     top: 0,

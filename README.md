@@ -19,6 +19,7 @@ ALS/
 │   ├── src/shared/rules.ts backend bilan bir xil formulalar (+4, karta, stat, autoLineup)
 │   ├── src/components/     PlayerCard, PlayerSpriteAnimator, ui
 │   ├── src/game/           core (fizika), actions (zarba/pas/olish), ai (futbolchilar aqli), engine (o'yin oqimi), Stadium, ControlPad, Celebration (6 xil)
+│   ├── src/game3d/         3D o'yin (three.js, WebView ichida): world (sahna, kamera), body (futbolchi), pose (harakat), stadium, Match3D (ekran va tugmalar)
 │   ├── src/i18n/           9 til: uz, en, ru, de, pt, fr, es, zh, ja
 │   ├── assets/sprites/     sprite sheet'lar (home/away/legend) + manifest.json
 │   └── scripts/            sim-test.ts, rules-test.ts, node-hooks.mjs
