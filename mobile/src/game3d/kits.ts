@@ -44,3 +44,10 @@ export function pickKits(opponent: string) {
 }
 export type Kits = ReturnType<typeof pickKits>;
 export const REF_KIT: Kit = { shirt: '#22252e', trim: '#ffd23d', shorts: '#17191f', socks: '#17191f', number: '#17191f', pattern: 'plain' };
+
+/** Menyudagi klub belgisi uchun: asosiy rang, ikkinchi rang, yozuv rangi. null = foydalanuvchi jamoasi. */
+export function clubColors(name: string | null): [string, string, string] {
+  const [main, trim, shorts] = (name && CLUBS[name]) || HOME;
+  const second = gap(main, trim) > 80 ? trim : shorts;
+  return [main, second, lum(main) > 140 ? '#14161c' : '#ffffff'];
+}

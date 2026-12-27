@@ -7,11 +7,15 @@ export type Prefs = {
   minutes: number;
   /** Raqib darajasi: 0 oson, 1 o'rta, 2 qiyin. */
   level: 0 | 1 | 2;
+  /** Grafika: 0 avtomatik, 1 yengil, 2 yuqori. */
+  graphics: 0 | 1 | 2;
+  /** Tugmalar o'lchami (ko'paytiruvchi). */
+  pad: number;
   /** Boshqaruv yo'riqnomasi ko'rsatilganmi. */
   helpSeen: boolean;
 };
 const KEY = 'als.prefs';
-const DEFAULTS: Prefs = { sound: true, minutes: 3, level: 1, helpSeen: false };
+const DEFAULTS: Prefs = { sound: true, minutes: 3, level: 1, graphics: 0, pad: 1, helpSeen: false };
 
 export async function loadPrefs(): Promise<Prefs> {
   try {

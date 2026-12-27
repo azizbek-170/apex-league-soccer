@@ -249,6 +249,7 @@ export class World {
 
   /** O'rtacha kadr vaqti bo'yicha sifatni pasaytiradi yoki (ehtiyotkor) oshiradi. */
   adapt(avgMs: number, workMs: number) {
+    if (this.fixed) return;
     if (this.warm > 0) {
       this.warm--; // yuklanish paytidagi qotishlar sifatga ta'sir qilmasin
       return;
@@ -265,6 +266,12 @@ export class World {
   /** Oshirishdan oldin kutiladigan soniyalar: har tushishda uzayadi, sifat sakrab turmaydi. */
   private wait = 12;
   private warm = 4;
+  private fixed = false;
+  /** Foydalanuvchi tanlovi: 0 avtomatik, 1 yengil, 2 yuqori. */
+  setGraphics(g: 0 | 1 | 2) {
+    this.fixed = g > 0;
+    if (g) this.setTier(g === 1 ? 1 : TIERS.length - 1);
+  }
   private setTier(t: number) {
     if (t < this.tier) this.wait = Math.min(120, this.wait * 2.5);
     this.tier = t;

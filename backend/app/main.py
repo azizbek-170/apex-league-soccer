@@ -5,10 +5,14 @@ Valyutalar: dollar ($, `dollars`) va olmos (`diamonds`). Apex Point (`ap`) 55 ku
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
+import secrets
 import sqlite3
 import threading
+import time
+import unicodedata
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated, Iterator, Literal
@@ -85,6 +89,7 @@ app.mount("/photos", StaticFiles(directory=db.PHOTOS_DIR), name="photos")
 Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
 CardStyle = Literal["red", "olive", "bluegreen", "black"]
 Tier = Literal["common", "rare", "legendary"]
+Mode = Literal["quick", "league", "cup"]
 
 
 # --- Modellar ---------------------------------------------------------------
@@ -144,9 +149,9 @@ class SignRequest(BaseModel):
 
 
 class MatchResult(BaseModel):
-    goals_for: int = Field(ge=0, le=30)
-    goals_against: int = Field(ge=0, le=30)
-    mode: Literal["quick", "league"] = "quick"
+    goals_for: int = Field(ge=0, le=15)
+    goals_against: int = Field(ge=0, le=15)
+    mode: Mode = "quick"
     # mijoz yaratgan noyob kalit: qayta yuborilgan natija ikkinchi marta yozilmaydi
     match_key: str | None = Field(None, min_length=8, max_length=64)
 
@@ -158,6 +163,8 @@ class MatchReward(BaseModel):
     ap: int
     points: int
     champion: bool
+    pens: tuple[int, int] | None = None  # kubokda durang bo'lsa: penaltilar seriyasi
+    advanced: bool | None = None  # kubokda keyingi bosqichga o'tdimi
     balance_dollars: int
     balance_diamonds: int
 
@@ -205,6 +212,15 @@ class LeagueRow(BaseModel):
     points: int
 
 
+class Fixture(BaseModel):
+    round: int
+    home: str
+    away: str
+    hg: int | None = None
+    ag: int | None = None
+    pens: tuple[int, int] | None = None
+
+
 class League(BaseModel):
     league_id: str
     league_name: str
@@ -214,6 +230,32 @@ class League(BaseModel):
     finished: bool
     next_opponent: str | None
     table: list[LeagueRow]
+    fixtures: list[Fixture]
+
+
+class Cup(BaseModel):
+    season: int
+    round: int
+    rounds: int
+    finished: bool
+    champion: bool
+    winner: str | None
+    next_opponent: str | None
+    team: str
+    fixtures: list[Fixture]
+
+
+class TransferPlayer(Player):
+    direct_price: int
+    owned: bool
+
+
+class BackupCode(BaseModel):
+    code: str
+
+
+class RestoreRequest(BaseModel):
+    code: str = Field(min_length=8, max_length=32)
 
 
 class ApTier(BaseModel):
@@ -537,13 +579,14 @@ def market_out(conn: sqlite3.Connection, pid: int) -> Market:
 # --- Liga ----------------------------------------------------------------------
 
 def schedule(n: int = 8) -> list[list[tuple[int, int]]]:
-    """Doira usulida bir davralik jadval: 7 tur, har turda 4 juftlik. 0 = foydalanuvchi."""
+    """Doira usulida ikki davrali jadval: 14 tur, har turda 4 juftlik (uy egasi, mehmon). 0 = foydalanuvchi."""
     teams = list(range(n))
-    rounds = []
-    for _ in range(n - 1):
-        rounds.append([(teams[i], teams[n - 1 - i]) for i in range(n // 2)])
+    first = []
+    for r in range(n - 1):
+        pairs = [(teams[i], teams[n - 1 - i]) for i in range(n // 2)]
+        first.append([(b, a) for a, b in pairs] if r % 2 else pairs)
         teams = [teams[0], teams[-1], *teams[1:-1]]
-    return rounds
+    return first + [[(b, a) for a, b in rnd] for rnd in first]
 
 
 def league_names(conn: sqlite3.Connection, pid: int) -> list[str]:
@@ -554,6 +597,7 @@ def league_names(conn: sqlite3.Connection, pid: int) -> list[str]:
 
 def _reset_league(conn: sqlite3.Connection, pid: int, season: int) -> None:
     conn.execute("DELETE FROM league_rows WHERE profile_id = ?", (pid,))
+    conn.execute("DELETE FROM fixtures WHERE profile_id = ?", (pid,))
     team_name = conn.execute("SELECT team_name FROM profiles WHERE id = ?", (pid,)).fetchone()[0]
     lid = conn.execute("SELECT league_id FROM profiles WHERE id = ?", (pid,)).fetchone()[0]
     if team_name in {t for t, _ in league_teams(lid)}:  # eski profil klub nomini olgan bo'lsa
@@ -590,19 +634,129 @@ def league_out(conn: sqlite3.Connection, p: sqlite3.Row) -> League:
     sched = schedule()
     rnd = p["league_round"]
     nxt = None
+    names = league_names(conn, p["id"])
     if rnd < len(sched):
-        names = league_names(conn, p["id"])
         a, b = next(pair for pair in sched[rnd] if 0 in pair)
         nxt = names[b if a == 0 else a]
+    played = {(r["round"], r["home"]): r for r in conn.execute("SELECT * FROM fixtures WHERE profile_id = ?", (p["id"],))}
+    fixtures = []
+    for i, pairs in enumerate(sched):
+        for a, b in pairs:
+            r = played.get((i, names[a]))
+            fixtures.append(Fixture(round=i, home=names[a], away=names[b], hg=r["hg"] if r else None, ag=r["ag"] if r else None))
     lid = p["league_id"] if p["league_id"] in LEAGUES else DEFAULT_LEAGUE
     return League(league_id=lid, league_name=LEAGUES[lid]["name"], season=p["league_season"], round=rnd, rounds=len(sched), finished=rnd >= len(sched),
-                  next_opponent=nxt, table=table)
+                  next_opponent=nxt, table=table, fixtures=fixtures)
 
 
 def opponent_strength(conn: sqlite3.Connection, p: sqlite3.Row, team: str) -> int:
     row = conn.execute("SELECT strength FROM league_rows WHERE profile_id = ? AND team = ?", (p["id"], team)).fetchone()
     base = team_strength(conn, p)
     return max(60, min(92, base + (row["strength"] if row else 0)))
+
+
+def _play(conn: sqlite3.Connection, pid: int, rnd: int, home: str, away: str, hg: int, ag: int) -> None:
+    _record(conn, pid, home, hg, ag)
+    _record(conn, pid, away, ag, hg)
+    conn.execute("INSERT OR REPLACE INTO fixtures VALUES (?,?,?,?,?,?)", (pid, rnd, home, away, hg, ag))
+
+
+def sim_score(rng: random.Random, diff: int) -> tuple[int, int]:
+    """Kompyuter jamoalari o'yini: diff = birinchi jamoaning kuch ustunligi."""
+    return max(0, round(rng.gauss(1.4 + diff * 0.08, 1.0))), max(0, round(rng.gauss(1.4 - diff * 0.08, 1.0)))
+
+
+def sim_pens(rng: random.Random) -> tuple[int, int]:
+    """Penaltilar seriyasi: 5 tadan, keyin birinchi farqqacha."""
+    a = b = 0
+    for i in range(5):
+        a += rng.random() < 0.75
+        if a > b + 5 - i or b > a + 4 - i:
+            return a, b
+        b += rng.random() < 0.75
+        if a > b + 4 - i or b > a + 4 - i:
+            return a, b
+    while a == b:
+        a += rng.random() < 0.75
+        b += rng.random() < 0.75
+    return a, b
+
+
+# --- Kubok: 16 jamoa, bitta mag'lubiyat bilan chiqib ketiladi ------------------------------
+
+CUP_TEAMS = 16
+CUP_ROUNDS = 4
+
+
+def _new_cup(conn: sqlite3.Connection, p: sqlite3.Row, season: int) -> dict:
+    rng = random.Random(f"cup-{p['id']}-{season}")
+    clubs = rng.sample([t for lg in LEAGUES.values() for t in lg["teams"]], CUP_TEAMS - 1)
+    # foydalanuvchi doim 0-o'rinda; strength = kuch farqi
+    state = {"alive": [None, *[c for c, _ in clubs]], "power": dict(clubs), "results": [], "winner": None}
+    conn.execute("INSERT OR REPLACE INTO cups(profile_id, season, state) VALUES (?,?,?)", (p["id"], season, json.dumps(state)))
+    return state
+
+
+def cup_state(conn: sqlite3.Connection, p: sqlite3.Row) -> tuple[int, dict]:
+    row = conn.execute("SELECT season, state FROM cups WHERE profile_id = ?", (p["id"],)).fetchone()
+    if row:
+        return row["season"], json.loads(row["state"])
+    state = _new_cup(conn, p, 1)
+    conn.commit()
+    return 1, state
+
+
+def cup_out(conn: sqlite3.Connection, p: sqlite3.Row) -> Cup:
+    season, st = cup_state(conn, p)
+    me = p["team_name"]
+    done = [Fixture(round=i, home=f[0] or me, away=f[1], hg=f[2], ag=f[3], pens=f[4]) for i, rnd in enumerate(st["results"]) for f in rnd]
+    alive = st["alive"]
+    finished = st["winner"] is not None
+    if not finished:
+        done += [Fixture(round=len(st["results"]), home=alive[i] or me, away=alive[i + 1]) for i in range(0, len(alive), 2)]
+    champion = finished and st["winner"] == ""
+    return Cup(season=season, round=len(st["results"]), rounds=CUP_ROUNDS, finished=finished, champion=champion,
+               winner=(me if champion else st["winner"]) if finished else None,
+               next_opponent=None if finished else alive[1], team=me, fixtures=done)
+
+
+def cup_strength(conn: sqlite3.Connection, p: sqlite3.Row, club: str) -> int:
+    _, st = cup_state(conn, p)
+    # har bosqichda raqib biroz kuchliroq
+    return max(60, min(92, team_strength(conn, p) + st["power"].get(club, 0) // 2 + len(st["results"]) - 1))
+
+
+def _cup_round(conn: sqlite3.Connection, p: sqlite3.Row, gf: int, ga: int) -> tuple[bool, bool, tuple[int, int] | None]:
+    """Foydalanuvchi natijasini yozadi, qolgan juftliklarni o'ynatadi. (o'tdimi, chempionmi, penaltilar)."""
+    season, st = cup_state(conn, p)
+    if st["winner"] is not None:
+        raise HTTPException(409, "cup_finished")
+    alive, rng = st["alive"], random.Random(f"cup-{p['id']}-{season}-{len(st['results'])}-{gf}-{ga}")
+    mine = None
+    through = True
+    while len(alive) > 1:
+        rnd, nxt = [], []
+        for i in range(0, len(alive), 2):
+            a, b = alive[i], alive[i + 1]
+            if a is None:
+                hg, ag = gf, ga
+            else:
+                hg, ag = sim_score(rng, st["power"][a] - st["power"][b])
+            pens = sim_pens(rng) if hg == ag else None
+            first = hg > ag or (pens is not None and pens[0] > pens[1])
+            if a is None:
+                mine, through = pens, first
+            rnd.append([a, b, hg, ag, pens])
+            nxt.append(a if first else b)
+        st["results"].append(rnd)
+        alive = nxt
+        if through:
+            break  # foydalanuvchi hali o'yinda; chiqib ketgan bo'lsa kubok oxirigacha o'ynaladi
+    champion = through and len(alive) == 1
+    st["alive"] = alive
+    st["winner"] = ("" if champion else alive[0]) if len(alive) == 1 else None
+    conn.execute("UPDATE cups SET state = ? WHERE profile_id = ?", (json.dumps(st), p["id"]))
+    return through, champion, mine
 
 
 # --- Endpointlar: umumiy ----------------------------------------------------------
@@ -700,6 +854,55 @@ def list_players(
     return [to_player(r) for r in conn.execute(sql, args).fetchall()]
 
 
+def _fold(text: str) -> str:
+    """Qidiruv uchun: kichik harf, belgilarsiz (Özil -> ozil)."""
+    text = text.replace("ı", "i").replace("ø", "o").replace("Ø", "o").replace("ł", "l").replace("đ", "d")
+    return "".join(c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c))
+
+
+def direct_price(base_rating: int) -> int:
+    return rules.sign_price(base_rating) * ECON["direct_buy_percent"] // 100
+
+
+@app.get("/transfers", response_model=list[TransferPlayer])
+def search_transfers(
+    conn: Conn, profile: ProfileRow,
+    q: str = Query("", max_length=40),
+    group: Literal["attacker", "midfielder", "defender", "goalkeeper"] | None = None,
+    sort: Literal["rating", "cheap"] = "rating",
+    limit: int = Query(40, ge=1, le=100),
+) -> list[dict]:
+    """Barcha futbolchilar orasidan qidirish; bozordagidan 30% qimmatroq, lekin xohlagan futbolchi."""
+    mine = owned_ids(conn, profile["id"])
+    words = _fold(q).split()
+    rows = conn.execute(
+        "SELECT * FROM players WHERE is_legend = 0 ORDER BY base_rating " + ("ASC" if sort == "cheap" else "DESC") + ", name"
+    ).fetchall()
+    out = []
+    for r in rows:
+        if group and r["position"] not in GROUP_POSITIONS[group]:
+            continue
+        text = _fold(f"{r['name']} {r['club']} {r['nation']} {r['position']}")
+        if all(w in text for w in words):
+            out.append({**to_player(r), "direct_price": direct_price(r["base_rating"]), "owned": r["id"] in mine})
+            if len(out) == limit:
+                break
+    return out
+
+
+@app.post("/transfers/{player_id}", response_model=OwnedPlayer)
+def buy_direct(conn: Conn, profile: ProfileRow, player_id: int) -> OwnedPlayer:
+    row = conn.execute("SELECT * FROM players WHERE id = ? AND is_legend = 0", (player_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "player_not_found")
+    price = direct_price(row["base_rating"])
+    charge(conn, profile["id"], dollars=price)
+    oid = add_player(conn, profile["id"], player_id, price)
+    conn.execute("UPDATE market SET sold = 1 WHERE profile_id = ? AND player_id = ?", (profile["id"], player_id))
+    conn.commit()
+    return owned_one(conn, profile["id"], oid)
+
+
 @app.get("/players/{player_id}", response_model=Player)
 def get_player(conn: Conn, player_id: int, level: int = Query(0, ge=0, le=rules.MAX_UPGRADE)) -> dict:
     row = conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
@@ -739,9 +942,44 @@ def rename_team(conn: Conn, profile: ProfileRow, body: TeamNameRequest) -> Profi
     if name.casefold() in CLUB_NAMES:
         raise HTTPException(409, "name_taken")
     conn.execute("UPDATE profiles SET team_name = ? WHERE id = ?", (name, profile["id"]))
+    conn.execute("UPDATE fixtures SET home = ? WHERE profile_id = ? AND home = ?", (name, profile["id"], profile["team_name"]))
+    conn.execute("UPDATE fixtures SET away = ? WHERE profile_id = ? AND away = ?", (name, profile["id"], profile["team_name"]))
     conn.execute("UPDATE league_rows SET team = ? WHERE profile_id = ? AND is_user = 1", (name, profile["id"]))
     conn.commit()
     return profile_out(conn, reload_profile(conn, profile["id"]))
+
+
+CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # adashtiradigan 0/O, 1/I/L yo'q
+
+
+def _code_hash(code: str) -> str:
+    return hashlib.sha256("".join(c for c in code.upper() if c in CODE_CHARS).encode()).hexdigest()
+
+
+@app.post("/me/backup-code", response_model=BackupCode)
+def backup_code(conn: Conn, profile: ProfileRow) -> BackupCode:
+    """Profilni boshqa telefonga ko'chirish yoki ilova o'chsa tiklash kodi. Yangi kod eskisini bekor qiladi."""
+    code = "-".join("".join(secrets.choice(CODE_CHARS) for _ in range(4)) for _ in range(3))
+    conn.execute("INSERT OR REPLACE INTO backup_codes(profile_id, code_hash) VALUES (?,?)", (profile["id"], _code_hash(code)))
+    conn.commit()
+    return BackupCode(code=code)
+
+
+@app.post("/me/restore", response_model=Profile)
+def restore(conn: Conn, profile: ProfileRow, body: RestoreRequest) -> Profile:
+    """Kod egasining profili shu qurilmaga o'tadi; kod bir marta ishlaydi."""
+    conn.execute("BEGIN IMMEDIATE")
+    row = conn.execute("SELECT profile_id FROM backup_codes WHERE code_hash = ?", (_code_hash(body.code),)).fetchone()
+    if not row:
+        conn.rollback()
+        raise HTTPException(404, "bad_code")
+    if row["profile_id"] != profile["id"]:
+        # shu qurilmadagi avvalgi profil o'chirilmaydi, faqat qurilmadan ajratiladi
+        conn.execute("UPDATE profiles SET device_id = ? WHERE id = ?", (f"detached-{secrets.token_hex(16)}", profile["id"]))
+        conn.execute("UPDATE profiles SET device_id = ? WHERE id = ?", (profile["device_id"], row["profile_id"]))
+        conn.execute("DELETE FROM backup_codes WHERE profile_id = ?", (row["profile_id"],))
+    conn.commit()
+    return profile_out(conn, reload_profile(conn, row["profile_id"]))
 
 
 @app.get("/squad", response_model=list[OwnedPlayer])
@@ -931,9 +1169,24 @@ def match_lineup(conn: Conn, profile: ProfileRow) -> list[OwnedPlayer]:
 
 @app.get("/matches/opponent", response_model=Opponent)
 def opponent(
-    conn: Conn, profile: ProfileRow, mode: Literal["quick", "league"] = "quick", seed: int | None = None
+    conn: Conn, profile: ProfileRow, mode: Mode = "quick", seed: int | None = None
 ) -> Opponent:
     mine = owned_ids(conn, profile["id"])
+    # o'yin boshlangan vaqt: natija haqiqiy o'yindan tezroq kelsa qabul qilinmaydi (davom ettirilgan o'yinda o'zgarmaydi)
+    kicks = json.loads(profile["kickoffs"])
+    if mode not in kicks:
+        kicks[mode] = time.time()
+        conn.execute("UPDATE profiles SET kickoffs = ? WHERE id = ?", (json.dumps(kicks), profile["id"]))
+        conn.commit()
+    if mode == "cup":
+        cup = cup_out(conn, profile)
+        if cup.finished or not cup.next_opponent:
+            raise HTTPException(409, "cup_finished")
+        club = cup.next_opponent
+        strength = cup_strength(conn, profile, club)
+        formation = club_formation(club)
+        players = build_opponent(conn, strength, f"cup-{profile['id']}-{cup.season}-{cup.round}", formation, club, mine)
+        return Opponent(name=club, strength=strength, formation=formation, players=players)
     if mode == "league":
         lg = league_out(conn, profile)
         if lg.finished or not lg.next_opponent:
@@ -969,7 +1222,15 @@ def submit_match(conn: Conn, profile: ProfileRow, body: MatchResult) -> MatchRew
     diamonds = 0
     points = 0
     champion = False
+    advanced = pens = None
     opponent_name = None
+    kicks = json.loads(profile["kickoffs"])
+    # mag'lubiyat (o'yindan chiqish ham) istalgan vaqtda yoziladi
+    now = time.time()
+    if outcome != "loss" and now - kicks.get(body.mode, now) < ECON["min_match_seconds"]:
+        raise HTTPException(409, "match_too_short")
+    if kicks.pop(body.mode, None):
+        conn.execute("UPDATE profiles SET kickoffs = ? WHERE id = ?", (json.dumps(kicks), profile["id"]))
     if body.mode == "quick":
         # natija mijozda hisoblanadi: tezkor o'yinlardan "fermerlik"ni kuniga cheklaymiz
         today = conn.execute(
@@ -978,6 +1239,12 @@ def submit_match(conn: Conn, profile: ProfileRow, body: MatchResult) -> MatchRew
         ).fetchone()[0]
         if today >= ECON["quick_full_rewards_per_day"]:
             dollars, ap = ECON["match_reward"]["loss"], ECON["match_ap"]["loss"]
+    elif body.mode == "cup":
+        opponent_name = cup_out(conn, profile).next_opponent
+        advanced, champion, pens = _cup_round(conn, profile, gf, ga)
+        if champion:
+            dollars += ECON["cup_champion_reward"]["dollars"]
+            diamonds += ECON["cup_champion_reward"]["diamonds"]
     else:
         lg = league_out(conn, profile)
         if lg.finished or not lg.next_opponent:
@@ -985,21 +1252,19 @@ def submit_match(conn: Conn, profile: ProfileRow, body: MatchResult) -> MatchRew
         points = ECON["league_points"][outcome]  # g'alaba = +3 ochko
         opponent_name = lg.next_opponent
         names = league_names(conn, profile["id"])
-        _record(conn, profile["id"], names[0], gf, ga)
-        _record(conn, profile["id"], opponent_name, ga, gf)
         # shu turdagi boshqa o'yinlarni kuchga qarab simulyatsiya qilamiz
         rng = random.Random(f"{profile['id']}-{lg.season}-{lg.round}-others")
         strengths = {r["team"]: r["strength"] for r in conn.execute(
             "SELECT team, strength FROM league_rows WHERE profile_id = ?", (profile["id"],)).fetchall()}
         for a, b in schedule()[lg.round]:
-            if 0 in (a, b):
-                continue
             ta, tb = names[a], names[b]
-            diff = strengths.get(ta, 0) - strengths.get(tb, 0)
-            ga_ = max(0, round(rng.gauss(1.4 + diff * 0.08, 1.0)))
-            gb_ = max(0, round(rng.gauss(1.4 - diff * 0.08, 1.0)))
-            _record(conn, profile["id"], ta, ga_, gb_)
-            _record(conn, profile["id"], tb, gb_, ga_)
+            if a == 0:
+                hg, ag = gf, ga
+            elif b == 0:
+                hg, ag = ga, gf
+            else:
+                hg, ag = sim_score(rng, strengths.get(ta, 0) - strengths.get(tb, 0))
+            _play(conn, profile["id"], lg.round, ta, tb, hg, ag)
         conn.execute("UPDATE profiles SET league_round = league_round + 1 WHERE id = ?", (profile["id"],))
         if lg.round + 1 >= len(schedule()):
             # mavsum yakuni: o'ringa qarab $; chempionga olmos
@@ -1022,10 +1287,26 @@ def submit_match(conn: Conn, profile: ProfileRow, body: MatchResult) -> MatchRew
     refresh_market(conn, profile["id"])  # har o'yindan keyin LIVE TRANSFERS yangilanadi
     p = reload_profile(conn, profile["id"])
     out = MatchReward(outcome=outcome, dollars=dollars, diamonds=diamonds, ap=ap, points=points, champion=champion,
+                      pens=pens, advanced=advanced,
                       balance_dollars=p["dollars"], balance_diamonds=p["diamonds"])
     conn.execute("UPDATE matches SET response = ? WHERE id = ?", (out.model_dump_json(), match_id))
     conn.commit()
     return out
+
+
+@app.get("/cup", response_model=Cup)
+def cup(conn: Conn, profile: ProfileRow) -> Cup:
+    return cup_out(conn, profile)
+
+
+@app.post("/cup/new", response_model=Cup)
+def new_cup(conn: Conn, profile: ProfileRow) -> Cup:
+    season, st = cup_state(conn, profile)
+    if st["winner"] is None:
+        raise HTTPException(409, "season_in_progress")
+    _new_cup(conn, profile, season + 1)
+    conn.commit()
+    return cup_out(conn, profile)
 
 
 class LeagueOption(BaseModel):

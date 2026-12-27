@@ -6,10 +6,9 @@ import { useAsync } from './useAsync';
 export const useProfile = () => useAsync(() => api.me());
 export const useSquad = () => useAsync(() => api.squad());
 export const useLegends = () => useAsync(() => api.legends(), [], false);
-export const usePlayers = (position?: string, q?: string, sort?: string) =>
-  useAsync(() => api.players({ position, q, sort }), [position, q, sort], false);
 export const useLineup = () => useAsync(() => api.lineup());
 export const useLeague = () => useAsync(() => api.league());
+export const useCup = () => useAsync(() => api.cup());
 export const useAp = () => useAsync(() => api.ap());
 export const useMarket = () => useAsync(() => api.market());
 export const usePacks = () => useAsync(() => api.packs(), [], false);
@@ -48,6 +47,11 @@ export function errorKey(e: unknown): TKey {
       return 'errGoalkeeper';
     case 'lineup_incomplete':
       return 'errLineup11';
+    case 'match_too_short':
+      return 'errTooFast';
+    case 'bad_code':
+      return 'errCode';
+    case 'cup_finished':
     case 'league_finished':
       return 'errLeagueFinished';
     case 'season_in_progress':

@@ -300,6 +300,12 @@
       "per_goal": 20
     },
     "goal_reward_cap": 5,
+    "min_match_seconds": 90,
+    "direct_buy_percent": 130,
+    "cup_champion_reward": {
+      "dollars": 4000,
+      "diamonds": 40
+    },
     "quick_full_rewards_per_day": 10,
     "league_points": {
       "win": 3,

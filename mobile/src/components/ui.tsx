@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View, ViewStyle } from 
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { API_URL, type ApiError } from '@/api/client';
+import { Icon, type IconName } from '@/components/Icon';
 import { errorKey } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
 import { C } from '@/theme/colors';
@@ -22,6 +23,7 @@ export function Button({
   variant = 'primary',
   style,
   loading,
+  icon,
 }: {
   title: string;
   onPress: () => void;
@@ -29,6 +31,7 @@ export function Button({
   variant?: 'primary' | 'ghost' | 'danger' | 'gold';
   style?: ViewStyle;
   loading?: boolean;
+  icon?: IconName;
 }) {
   const bg = { primary: C.accent, ghost: C.panelHi, danger: C.danger, gold: C.gold }[variant];
   const fg = variant === 'ghost' ? C.text : '#06121a';
@@ -42,7 +45,18 @@ export function Button({
         { backgroundColor: bg, opacity: disabled ? 0.45 : pressed ? 0.8 : 1 },
         style,
       ]}>
-      {loading ? <ActivityIndicator color={fg} /> : <Text style={[styles.btnText, { color: fg }]}>{title}</Text>}
+      {loading ? (
+        <ActivityIndicator color={fg} />
+      ) : (
+        <>
+          {icon ? <Icon name={icon} size={18} color={fg} /> : null}
+          {title ? (
+            <Text style={[styles.btnText, { color: fg }]} numberOfLines={1} adjustsFontSizeToFit>
+              {title}
+            </Text>
+          ) : null}
+        </>
+      )}
     </Pressable>
   );
 }
@@ -127,8 +141,8 @@ export const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 8 },
   dim: { color: C.textDim, textAlign: 'center' },
   errTitle: { color: C.text, fontSize: 18, fontWeight: '700' },
-  btn: { paddingVertical: 13, paddingHorizontal: 18, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  btnText: { fontWeight: '800', fontSize: 15, letterSpacing: 0.5 },
+  btn: { paddingVertical: 13, paddingHorizontal: 18, borderRadius: 14, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
+  btnText: { fontWeight: '800', fontSize: 15, letterSpacing: 0.3, flexShrink: 1 },
   coin: {
     flexDirection: 'row',
     alignItems: 'center',

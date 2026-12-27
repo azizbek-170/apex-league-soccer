@@ -31,10 +31,12 @@ const SKY = ['day', 'night', 'evening', 'day', 'rain', 'night'] as const;
 /** Ob-havo o'yin kalitidan kelib chiqadi: davom ettirilgan o'yinda ham o'zgarmaydi. */
 const skyOf = (key: string) => SKY[[...key].reduce((s, c) => s + c.charCodeAt(0), 0) % SKY.length];
 
+const MODES: MatchMode[] = ['quick', 'league', 'cup', 'training'];
+
 export default function MatchScreen() {
   const { t } = useI18n();
   const params = useLocalSearchParams<{ mode?: string }>();
-  const mode: MatchMode = params.mode === 'league' ? 'league' : 'quick';
+  const mode: MatchMode = MODES.find((m) => m === params.mode) ?? 'quick';
   const [flat, setFlat] = useState(false); // WebGL yo'q telefonlar uchun eski 2D ko'rinish
   const teams = useAsync<Teams>(
     async () => {
@@ -42,7 +44,7 @@ export default function MatchScreen() {
       if (saved?.score) return { ...saved, prefs };
       const [home, opp, me, lineup] = await Promise.all([api.matchLineup(), api.opponent(mode), api.me(), api.lineup()]);
       // uzilgan o'yin davom etadi; liga almashgan bo'lsa eski raqib bilan emas
-      if (saved?.state && (mode === 'quick' || saved.opponentName === opp.name)) return { ...saved, bench: saved.bench ?? [], prefs };
+      if (saved?.state && (mode === 'quick' || mode === 'training' || saved.opponentName === opp.name)) return { ...saved, bench: saved.bench ?? [], prefs };
       return {
         key: newMatchKey(),
         state: null,
@@ -129,7 +131,9 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
         sound={teams.prefs.sound}
         bench={teams.bench}
         minutes={teams.prefs.minutes}
-        level={teams.prefs.level}
+        level={teams.mode === 'training' ? 0 : teams.prefs.level}
+        graphics={teams.prefs.graphics}
+        padScale={teams.prefs.pad}
         sky={skyOf(teams.key)}
         help={!teams.prefs.helpSeen}
         onHelpSeen={async () => {
@@ -150,7 +154,7 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
         }}
         onFinish={async (a, b, sum) => finish(a, b, sum)}
         onQuit={async () => {
-          if (teams.mode === 'league') ask(t('quit'), t('quitLeague'), t('quit'), t('cancel'), () => finish(0, 3), true);
+          if (teams.mode === 'league' || teams.mode === 'cup') ask(t('quit'), t('quitLeague'), t('quit'), t('cancel'), () => finish(0, 3), true);
           else leave();
         }}
         onBuzz={async (kind) => {
@@ -179,6 +183,7 @@ function ResultView({ score: [gf, ga], match, summary }: { score: [number, numbe
   const [submitError, setSubmitError] = useState<string | null>(null);
   const submit = useCallback(async () => {
     setSubmitError(null);
+    if (match.mode === 'training') return void clearMatch(match.mode);
     try {
       // server qabul qilguncha hisob telefonda turadi; kalit bir xil, shuning uchun ikki marta yozilmaydi
       await saveMatch({ ...match, score: [gf, ga], state: null });
@@ -235,11 +240,15 @@ function ResultView({ score: [gf, ga], match, summary }: { score: [number, numbe
       <Text style={[s.outcome, { color: gf > ga ? C.accent : gf === ga ? C.gold : C.danger }]}>
         {gf > ga ? t('win') : gf === ga ? t('draw') : t('loss')}
       </Text>
-      {result ? (
+      {match.mode === 'training' ? (
+        <Text style={s.reward}>{t('trainingHint')}</Text>
+      ) : result ? (
         <>
           <Text style={s.reward}>{t('reward', { n: result.dollars.toLocaleString('en-US'), g: result.diamonds, x: result.ap })}</Text>
           {result.points > 0 ? <Text style={s.points}>{t('points', { p: result.points })}</Text> : null}
-          {result.champion ? <Text style={s.champion}>🏆 {t('champion', { g: result.diamonds })}</Text> : null}
+          {result.pens ? <Text style={s.points}>{t('pensN', { a: result.pens[0], b: result.pens[1] })}</Text> : null}
+          {match.mode === 'cup' && !result.champion ? <Text style={s.points}>{t(result.advanced ? 'cupThrough' : 'cupOut')}</Text> : null}
+          {result.champion ? <Text style={s.champion}>{match.mode === 'cup' ? t('cupWon') : t('champion', { g: result.diamonds })}</Text> : null}
         </>
       ) : submitError ? (
         <>
@@ -265,7 +274,7 @@ function Match({ teams }: { teams: Teams }) {
   const [paused, setPaused] = useState(false);
   const [quitScore, setQuitScore] = useState<[number, number] | null>(null);
   const quit = () => {
-    if (teams.mode === 'league') ask(t('quit'), t('quitLeague'), t('quit'), t('cancel'), () => setQuitScore([0, 3]), true);
+    if (teams.mode === 'league' || teams.mode === 'cup') ask(t('quit'), t('quitLeague'), t('quit'), t('cancel'), () => setQuitScore([0, 3]), true);
     else router.back();
   };
   const [goal, setGoal] = useState<{ kind: number; scorer: string; mine: boolean } | null>(null);

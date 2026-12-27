@@ -87,6 +87,24 @@ CREATE TABLE IF NOT EXISTS league_rows (
     ga INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (profile_id, team)
 );
+CREATE TABLE IF NOT EXISTS fixtures (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id),
+    round INTEGER NOT NULL,
+    home TEXT NOT NULL,
+    away TEXT NOT NULL,
+    hg INTEGER NOT NULL,
+    ag INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, round, home)
+);
+CREATE TABLE IF NOT EXISTS cups (
+    profile_id INTEGER PRIMARY KEY REFERENCES profiles(id),
+    season INTEGER NOT NULL,
+    state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS backup_codes (
+    profile_id INTEGER PRIMARY KEY REFERENCES profiles(id),
+    code_hash TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS ap_claims (
     profile_id INTEGER NOT NULL REFERENCES profiles(id),
     period INTEGER NOT NULL,
@@ -186,6 +204,8 @@ def init_db(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(profiles)")}
     if "league_id" not in cols:
         conn.execute("ALTER TABLE profiles ADD COLUMN league_id TEXT NOT NULL DEFAULT 'premier_league'")
+    if "kickoffs" not in cols:  # {rejim: o'yin boshlangan vaqt}
+        conn.execute("ALTER TABLE profiles ADD COLUMN kickoffs TEXT NOT NULL DEFAULT '{}'")
     match_cols = {r[1] for r in conn.execute("PRAGMA table_info(matches)")}
     for col in ("match_key", "response"):
         if col not in match_cols:

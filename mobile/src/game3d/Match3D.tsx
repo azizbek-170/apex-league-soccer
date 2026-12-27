@@ -36,6 +36,9 @@ type Props = {
   minutes: number;
   level: 0 | 1 | 2;
   sky: Sky;
+  graphics: 0 | 1 | 2;
+  /** Tugmalar o'lchami: 0.85, 1 yoki 1.2. */
+  padScale: number;
   /** Birinchi o'yin: boshqaruv yo'riqnomasi o'zi ochiladi. */
   help: boolean;
   onHelpSeen: () => Promise<void>;
@@ -58,12 +61,14 @@ type Props = {
 type Btn = 'a' | 'b' | 'c' | 'd';
 const BTNS: Btn[] = ['a', 'b', 'c', 'd'];
 /** Tugmalar burchakka yig'ilgan: o'ng/pastdan masofa va radius (px). */
-const PAD: Record<Btn, { r: number; right: number; bottom: number; color: string }> = {
+const PAD_BASE: Record<Btn, { r: number; right: number; bottom: number; color: string }> = {
   a: { r: 36, right: 62, bottom: 58, color: '#ff4d5e' },
   b: { r: 30, right: 142, bottom: 44, color: '#4d8dff' },
   c: { r: 28, right: 52, bottom: 134, color: '#ffc94a' },
   d: { r: 24, right: 122, bottom: 108, color: '#3df5a0' },
 };
+const padOf = (k: number) =>
+  Object.fromEntries(BTNS.map((b) => { const c = PAD_BASE[b]; return [b, { r: c.r * k, right: c.right * k, bottom: c.bottom * k, color: c.color }]; })) as typeof PAD_BASE;
 const JOY = 50;
 const REPLAY_BEFORE = 3.4;
 const REPLAY_AFTER = 0.9;
@@ -72,6 +77,7 @@ const INTRO = 4.5;
 
 export default function Match3D(props: Props) {
   const { text, inset } = props;
+  const PAD = padOf(props.padScale);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mapRef = useRef<HTMLCanvasElement>(null);
   const tagRef = useRef<HTMLDivElement>(null);
@@ -129,6 +135,7 @@ export default function Match3D(props: Props) {
     let world: World;
     try {
       world = new World(cv, g.players, kits, p0.sky);
+      world.setGraphics(p0.graphics);
       worldRef.current = world;
     } catch (e) {
       p0.onFail(String(e));

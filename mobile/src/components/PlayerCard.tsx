@@ -6,7 +6,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { CARD_THEME } from '@/theme/colors';
 
 import { PlayerPhoto } from './PlayerPhoto';
-import { PlayerSpriteAnimator, SpriteFrame } from './PlayerSpriteAnimator';
+import { Silhouette } from './Silhouette';
 
 type Props = { player: Player; size?: 'sm' | 'md' | 'lg'; onPress?: () => void };
 
@@ -20,7 +20,7 @@ export function PlayerCard({ player, size = 'md', onPress }: Props) {
   const theme = CARD_THEME[player.card];
   const k = w / 120;
   const lastName = player.name.split(' ').slice(-1)[0];
-  const kit = player.card === 'black' || player.is_legend ? 'legend' : 'home';
+  const gold = player.card === 'black' || player.is_legend;
   const av = 58 * k;
 
   return (
@@ -55,17 +55,11 @@ export function PlayerCard({ player, size = 'md', onPress }: Props) {
             url={player.photo_url}
             size={av}
             name={player.name}
-            fallback={
-              size === 'lg' ? (
-                <PlayerSpriteAnimator kit={kit} anim="idle" size={56 * k} />
-              ) : (
-                <SpriteFrame sheet="moves" kit={kit} anim="idle" frame={0} size={56 * k} />
-              )
-            }
+            fallback={<Silhouette size={av} gold={gold} />}
           />
         </View>
 
-        <Text numberOfLines={1} style={[styles.name, { color: theme.text, fontSize: 13 * k }]}>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.name, { color: theme.text, fontSize: 13 * k }]}>
           {lastName.toUpperCase()}
         </Text>
         <View style={styles.pips}>

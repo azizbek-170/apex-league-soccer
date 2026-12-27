@@ -1,21 +1,25 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Easing, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { api } from '@/api/client';
-import { STAT_KEYS, type OwnedPlayer, type PackOption, type PackTier, type Player, type ScoutGroup } from '@/api/types';
+import { STAT_KEYS, type OwnedPlayer, type PackOption, type PackTier, type Player, type ScoutGroup, type TransferPlayer } from '@/api/types';
+import { Icon } from '@/components/Icon';
 import { PlayerCard } from '@/components/PlayerCard';
+import { PlayerPhoto } from '@/components/PlayerPhoto';
+import { Silhouette } from '@/components/Silhouette';
 import { Button, CurrencyBar, ErrorView, Loading, Screen, styles as ui, usd } from '@/components/ui';
+import { useAsync } from '@/hooks/useAsync';
 import { errorKey, useMarket, usePacks, useProfile } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ask } from '@/lib/ask';
-import { STAT_SHORT } from '@/shared/rules';
 import { C } from '@/theme/colors';
 
-type Tab = 'live' | 'scouts' | 'agents';
+type Tab = 'live' | 'search' | 'scouts' | 'agents';
 const TIER_KEY = { common: 'tierCommon', rare: 'tierRare', legendary: 'tierLegendary' } as const;
 const TIER_COLOR: Record<PackTier, string> = { common: '#7d8aa0', rare: '#3fa8ff', legendary: '#f3c94b' };
 const GROUPS: (ScoutGroup | undefined)[] = [undefined, 'attacker', 'midfielder', 'defender', 'goalkeeper'];
+const GROUP_SHORT = { attacker: 'ATT', midfielder: 'MID', defender: 'DEF', goalkeeper: 'GK' } as const;
 const LINE_LABEL = { ATT: 'attacker', MID: 'midfielder', DEF: 'defender', GK: 'goalkeeper' } as const;
 
 export default function Market() {
@@ -61,22 +65,24 @@ export default function Market() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
           <View style={s.liveDot} />
           <Text style={[ui.h1, { fontSize: 20 }]} numberOfLines={1}>
-            {t('liveTransfers')}
+            {t('tabMarket')}
           </Text>
         </View>
         <CurrencyBar dollars={profile.data?.dollars} diamonds={profile.data?.diamonds} />
       </View>
       <View style={s.tabs}>
-        {(['live', 'scouts', 'agents'] as const).map((k) => (
+        {(['live', 'search', 'scouts', 'agents'] as const).map((k) => (
           <Pressable key={k} onPress={() => setTab(k)} style={[s.tab, tab === k && s.tabOn]}>
             <Text style={[s.tabText, tab === k && { color: '#06121a' }]}>
-              {k === 'live' ? t('liveTransfers') : t(k)}
+              {k === 'live' ? t('tabMarket') : k === 'search' ? t('searchTab') : t(k)}
             </Text>
           </Pressable>
         ))}
       </View>
 
-      {tab === 'live' ? (
+      {tab === 'search' ? (
+        <Search dollars={profile.data?.dollars ?? 0} onBought={profile.reload} />
+      ) : tab === 'live' ? (
         market.loading && !market.data ? (
           <Loading />
         ) : market.error && !market.data ? (
@@ -105,9 +111,9 @@ export default function Market() {
                       {t('baseRating')}: {p.base_rating} → {p.base_rating + p.max_level}★
                     </Text>
                     <View style={s.stats}>
-                      {STAT_KEYS.map((k) => (
+                      {STAT_KEYS.map((k, i) => (
                         <View key={k} style={s.statCell}>
-                          <Text style={s.statShort}>{STAT_SHORT[k]}</Text>
+                          <Text style={s.statShort}>{t('statAbbr').split(',')[i]}</Text>
                           <Text style={[s.statVal, p.stats[k] >= 85 && { color: C.accent }]}>{p.stats[k]}</Text>
                         </View>
                       ))}
@@ -151,7 +157,7 @@ export default function Market() {
             return (
               <View key={o.tier} style={[s.pack, { borderColor: TIER_COLOR[o.tier] }]}>
                 <View style={[s.packIcon, { backgroundColor: TIER_COLOR[o.tier] }]}>
-                  <Text style={s.packIconText}>{tab === 'scouts' ? '🔍' : '🤝'}</Text>
+                  <Icon name={tab === 'scouts' ? 'search' : 'agent'} size={26} color="#06121a" />
                 </View>
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[s.name, { color: TIER_COLOR[o.tier] }]}>{t(TIER_KEY[o.tier])}</Text>
@@ -160,11 +166,12 @@ export default function Market() {
                   </Text>
                 </View>
                 <Button
-                  title={tab === 'scouts' ? usd(o.price) : `${o.price} 💎`}
+                  title={tab === 'scouts' ? usd(o.price) : String(o.price)}
+                  icon={tab === 'scouts' ? undefined : 'gem'}
                   variant={canPay ? (o.tier === 'legendary' ? 'gold' : 'primary') : 'ghost'}
                   loading={busy === `${tab}-${o.tier}`}
                   onPress={() =>
-                    confirm(`${t(tab)} · ${t(TIER_KEY[o.tier])}`, tab === 'scouts' ? usd(o.price) : `${o.price} 💎`, () => openPack(tab, o))
+                    confirm(`${t(tab)} · ${t(TIER_KEY[o.tier])}`, tab === 'scouts' ? usd(o.price) : `${o.price} ${t('gems')}`, () => openPack(tab, o))
                   }
                   style={{ minWidth: 92, paddingVertical: 10 }}
                 />
@@ -175,6 +182,83 @@ export default function Market() {
       )}
       <Reveal data={revealed} onClose={() => setRevealed(null)} />
     </Screen>
+  );
+}
+
+/** Barcha futbolchilar orasidan qidirish: bozordan qimmatroq, lekin istalgan futbolchi. */
+function Search({ dollars, onBought }: { dollars: number; onBought: () => void }) {
+  const { t } = useI18n();
+  const [q, setQ] = useState('');
+  const [query, setQuery] = useState('');
+  const [group, setGroup] = useState<ScoutGroup | undefined>();
+  const [busy, setBusy] = useState<number | null>(null);
+  const list = useAsync(() => api.transfers(query, group), [query, group]);
+  useEffect(() => {
+    const id = setTimeout(() => setQuery(q.trim()), 350); // har harfda so'rov yuborilmasin
+    return () => clearTimeout(id);
+  }, [q]);
+
+  const buy = (p: TransferPlayer) =>
+    ask(p.name, `${t('price')}: ${usd(p.direct_price)}`, t('confirm'), t('cancel'), async () => {
+      setBusy(p.id);
+      try {
+        await api.buyDirect(p.id);
+        onBought();
+        await list.reload();
+      } catch (e) {
+        Alert.alert(t('errorTitle'), t(errorKey(e)));
+      } finally {
+        setBusy(null);
+      }
+    });
+
+  return (
+    <>
+      <View style={s.searchRow}>
+        <View style={s.searchBox}>
+          <Icon name="search" size={18} color={C.textDim} />
+          <TextInput value={q} onChangeText={setQ} placeholder={t('searchHint')} placeholderTextColor={C.textDim} maxLength={40} autoCorrect={false} style={s.searchInput} />
+        </View>
+        {GROUPS.map((g) => (
+          <Pressable key={g ?? 'any'} onPress={() => setGroup(g)} style={[s.chip, group === g && s.chipOn]}>
+            <Text style={[s.chipText, group === g && { color: '#06121a' }]}>{g ? GROUP_SHORT[g] : t('all')}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={[ui.dim, { textAlign: 'left', fontSize: 11, paddingHorizontal: 14 }]}>{t('directHint')}</Text>
+      {list.error && !list.data ? (
+        <ErrorView error={list.error} onRetry={list.reload} />
+      ) : !list.data ? (
+        <Loading />
+      ) : (
+        <FlatList
+          data={list.data}
+          keyExtractor={(p) => String(p.id)}
+          numColumns={2}
+          keyboardShouldPersistTaps="handled"
+          columnWrapperStyle={{ gap: 8 }}
+          contentContainerStyle={{ padding: 10, gap: 8, paddingBottom: 24 }}
+          ListEmptyComponent={<Text style={ui.dim}>{t('noResults')}</Text>}
+          renderItem={({ item: p }) => (
+            <View style={[s.row, { flex: 0.5, padding: 8 }]}>
+              <Pressable style={s.found} onPress={() => router.push({ pathname: '/player/[id]', params: { id: String(p.id) } })}>
+                <PlayerPhoto url={p.photo_url} size={40} name={p.name} fallback={<Silhouette size={40} />} />
+                <Text style={s.foundRating}>{p.rating}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.name, { fontSize: 13 }]} numberOfLines={1}>{p.name}</Text>
+                  <Text style={s.small} numberOfLines={1}>{p.position} · {p.club}</Text>
+                </View>
+              </Pressable>
+              {p.owned ? (
+                <Text style={s.owned}>{t('owned')}</Text>
+              ) : (
+                <Button title={usd(p.direct_price)} variant={dollars >= p.direct_price ? 'primary' : 'ghost'} loading={busy === p.id} onPress={() => buy(p)} style={{ paddingVertical: 8, paddingHorizontal: 10 }} />
+              )}
+            </View>
+          )}
+        />
+      )}
+    </>
   );
 }
 
@@ -238,6 +322,11 @@ const s = StyleSheet.create({
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: C.panel, borderWidth: 1, borderColor: C.border },
   chipOn: { backgroundColor: C.accent, borderColor: C.accent },
   chipText: { color: C.text, fontWeight: '700', fontSize: 12 },
+  searchRow: { flexDirection: 'row', gap: 6, paddingHorizontal: 14, paddingTop: 8, paddingBottom: 4, alignItems: 'center' },
+  searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.bgAlt, borderRadius: 12, borderWidth: 1, borderColor: C.border, paddingHorizontal: 10 },
+  searchInput: { flex: 1, minWidth: 0, color: C.text, paddingVertical: 8 },
+  found: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  foundRating: { color: C.gold, fontWeight: '900', fontSize: 17 },
   liveDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#ff3b3b' },
   stats: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 4, gap: 2 },
   statCell: { width: '33%', flexDirection: 'row', gap: 3 },
@@ -258,7 +347,6 @@ const s = StyleSheet.create({
     borderWidth: 2,
   },
   packIcon: { width: 46, height: 46, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  packIconText: { fontSize: 22 },
   overlay: { flex: 1, backgroundColor: 'rgba(3,8,14,0.92)', alignItems: 'center', justifyContent: 'center', gap: 18 },
   revealTitle: { fontSize: 24, fontWeight: '900' },
   revealName: { color: C.text, fontSize: 18, fontWeight: '800' },

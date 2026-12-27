@@ -66,6 +66,19 @@ export type LeagueRow = {
   ga: number;
   points: number;
 };
+export type Fixture = { round: number; home: string; away: string; hg: number | null; ag: number | null; pens: [number, number] | null };
+export type Cup = {
+  season: number;
+  round: number;
+  rounds: number;
+  finished: boolean;
+  champion: boolean;
+  winner: string | null;
+  next_opponent: string | null;
+  team: string;
+  fixtures: Fixture[];
+};
+export type TransferPlayer = Player & { direct_price: number; owned: boolean };
 export type League = {
   league_id: string;
   league_name: string;
@@ -75,6 +88,7 @@ export type League = {
   finished: boolean;
   next_opponent: string | null;
   table: LeagueRow[];
+  fixtures: Fixture[];
 };
 
 export type LeagueOption = { id: string; name: string; country: string; teams: string[] };
@@ -101,7 +115,8 @@ export type PackOption = { tier: PackTier; price: number; min_rating: number; ma
 export type Packs = { scouts: PackOption[]; agents: PackOption[] };
 export type ScoutGroup = 'attacker' | 'midfielder' | 'defender' | 'goalkeeper';
 
-export type MatchMode = 'quick' | 'league';
+/** training: mashq, natijasi serverga yuborilmaydi. */
+export type MatchMode = 'quick' | 'league' | 'cup' | 'training';
 export type MatchReward = {
   outcome: 'win' | 'draw' | 'loss';
   dollars: number;
@@ -109,6 +124,8 @@ export type MatchReward = {
   ap: number;
   points: number;
   champion: boolean;
+  pens: [number, number] | null;
+  advanced: boolean | null;
   balance_dollars: number;
   balance_diamonds: number;
 };
