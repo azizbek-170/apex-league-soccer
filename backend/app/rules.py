@@ -102,12 +102,17 @@ def line_of(position: str) -> str:
     return "MID"
 
 
-def auto_lineup(formation: str, players: list[tuple[int, str, int]]) -> list[int | None]:
-    """players: (owned_id, position, rating). Har slotga eng mos va kuchli futbolchini qo'yadi."""
+def auto_lineup(
+    formation: str, players: list[tuple[int, str, int]], keep: list[int | None] | None = None
+) -> list[int | None]:
+    """players: (owned_id, position, rating). Har slotga eng mos va kuchli futbolchini qo'yadi.
+
+    `keep` berilsa, undagi futbolchilar o'z joyida qoladi, faqat bo'sh joylar to'ldiriladi.
+    """
     slots = FORMATIONS[formation]
     pool = sorted(players, key=lambda p: -p[2])
-    used: set[int] = set()
-    result: list[int | None] = [None] * len(slots)
+    result: list[int | None] = list(keep) if keep else [None] * len(slots)
+    used: set[int] = {x for x in result if x is not None}
     def fits(stage: int, pos: str, slot_pos: str) -> bool:
         if stage == 0:
             return pos == slot_pos  # aniq pozitsiya

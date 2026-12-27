@@ -7,6 +7,7 @@ import { Button, Screen, styles as ui } from '@/components/ui';
 import { errorKey, useProfile } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
 import { LANGUAGES } from '@/i18n/translations';
+import { loadSound, saveSound } from '@/lib/soundPref';
 import { C } from '@/theme/colors';
 
 export default function Settings() {
@@ -25,7 +26,9 @@ export default function Settings() {
     setHealth('…');
     ping();
   };
+  const [sound, setSound] = useState(true);
   useEffect(() => {
+    loadSound().then(setSound);
     ping();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -51,6 +54,23 @@ export default function Settings() {
             {LANGUAGES.map((l) => (
               <Pressable key={l.code} onPress={() => setLang(l.code)} style={[s.lang, lang === l.code && s.langOn]}>
                 <Text style={[s.langText, lang === l.code && { color: '#06121a' }]}>{l.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+
+        <View style={s.section}>
+          <Text style={ui.h2}>{t('sound')}</Text>
+          <View style={s.langGrid}>
+            {[true, false].map((on) => (
+              <Pressable
+                key={String(on)}
+                onPress={() => {
+                  setSound(on);
+                  saveSound(on);
+                }}
+                style={[s.lang, sound === on && s.langOn]}>
+                <Text style={[s.langText, sound === on && { color: '#06121a' }]}>{t(on ? 'on' : 'off')}</Text>
               </Pressable>
             ))}
           </View>

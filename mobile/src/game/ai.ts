@@ -3,7 +3,7 @@ import {
   choosePass, clear, gain, groundPass, lob, nearestOppDist, shoot, slide, standTackle, throwIn,
 } from './actions';
 import {
-  type Button, clamp, depthOf, dist, face, fwd, type GameState, goalY, GOAL_HALF, H, intercept, lerp, maxSpeed, other, rand,
+  type Button, clamp, depthOf, dist, face, fwd, type GameState, goalY, GOAL_HALF, H, intercept, keeperSkill, lerp, maxSpeed, offsideLine, other, rand,
   rnd, runTo, type Sim, type Team, W, yAt,
 } from './core';
 
@@ -18,8 +18,7 @@ export function possession(g: GameState): Team {
 
 /** Ofsayd chizig'i: raqibning oxiridan ikkinchi futbolchisi yoki to'p (hujum chuqurligida). */
 function onsideDepth(g: GameState, team: Team) {
-  const d = g.players.filter((o) => o.team !== team).map((o) => depthOf(team, o.y)).sort((a, b) => b - a);
-  return Math.max(0.5, d[1] ?? 1, depthOf(team, g.ball.y)) - 0.008;
+  return offsideLine(g, team) - 0.008;
 }
 
 function planTeam(g: GameState, team: Team, held: Record<Button, boolean>) {
@@ -33,8 +32,8 @@ function planTeam(g: GameState, team: Team, held: Record<Button, boolean>) {
   const wide = atk ? 1 : 0.7;
   const cx = W / 2 + (b.x - W / 2) * (atk ? 0.15 : 0.36);
   const onside = onsideDepth(g, team);
-  const mine = g.players.filter((p) => p.team === team && !p.isGK && p.idx !== g.controlled && p.idx !== b.owner);
-  const opps = g.players.filter((o) => o.team !== team && !o.isGK);
+  const mine = g.players.filter((p) => p.team === team && !p.isGK && !p.off && p.idx !== g.controlled && p.idx !== b.owner);
+  const opps = g.players.filter((o) => o.team !== team && !o.isGK && !o.off);
   const user = team === 0 && g.controlled >= 0 ? g.players[g.controlled] : null;
 
   // 1) asosiy joy: sxema + to'pga siljish
@@ -45,7 +44,7 @@ function planTeam(g: GameState, team: Team, held: Record<Button, boolean>) {
       p.runT = rnd(1.2, 2.2);
     }
     if (atk && p.runT > 0) {
-      depth = onside + 0.01;
+      depth = onside + 0.004;
       p.tx = lerp(p.x, W / 2 + (p.slotX - 0.5) * 34, 0.35);
     }
     if (atk) depth = Math.min(depth, onside);
@@ -53,6 +52,9 @@ function planTeam(g: GameState, team: Team, held: Record<Button, boolean>) {
     p.mul = p.runT > 0 ? 1 : dist(p.x, p.y, p.tx, p.ty) > 9 ? 0.95 : 0.72;
   }
   if (g.set?.kind === 'corner') return planCorner(g, team, mine);
+  if (g.set?.kind === 'penalty') return planPenalty(g, mine);
+  if (g.set?.kind === 'freeKick' && g.set.team !== team) planWall(g, mine);
+  if (g.set?.kind === 'freeKick') return;
 
   const byBall = [...mine].sort((p, q) => dist(p.x, p.y, b.x, b.y) - dist(q.x, q.y, b.x, b.y));
 
@@ -184,6 +186,37 @@ function planCorner(g: GameState, team: Team, mine: Sim[]) {
   }
 }
 
+/** Penalti: hamma jarima maydonidan tashqarida, yoy atrofida kutadi. */
+function planPenalty(g: GameState, mine: Sim[]) {
+  const set = g.set!;
+  const inn = -fwd(set.team);
+  mine.filter((p) => p.idx !== set.taker).forEach((p, i) => {
+    const side = p.team === set.team ? 1 : -1;
+    p.tx = clamp(W / 2 + (i - 4) * 4.6 + side * 1.1, 4, W - 4);
+    p.ty = goalY(set.team) + inn * (19 + (i % 3) * 2.5 + (side > 0 ? 0 : 1.2));
+    p.mul = 1;
+  });
+}
+
+/** Jarima zarbasi darvozaga yaqin bo'lsa himoyachilar devor quradi. */
+function planWall(g: GameState, mine: Sim[]) {
+  const set = g.set!;
+  const gy = goalY(set.team);
+  const d = dist(set.x, set.y, W / 2, gy);
+  if (d > 32) return;
+  const ux = (W / 2 - set.x) / d;
+  const uy = (gy - set.y) / d;
+  const cx = set.x + ux * 9.3;
+  const cy = set.y + uy * 9.3;
+  const n = d < 25 ? 4 : 3;
+  [...mine].sort((p, q) => dist(p.x, p.y, cx, cy) - dist(q.x, q.y, cx, cy)).slice(0, n).forEach((p, i) => {
+    const k = (i - (n - 1) / 2) * 0.78;
+    p.tx = cx - uy * k;
+    p.ty = cy + ux * k;
+    p.mul = 1;
+  });
+}
+
 /** To'pli AI: zarba, pas yoki olib yurish. */
 function decide(g: GameState, p: Sim) {
   const b = g.ball;
@@ -274,7 +307,11 @@ function keeper(g: GameState, p: Sim, dt: number, think: boolean) {
     }
     return;
   }
-  const skill = clamp(p.stats.tackling / 100, 0.4, 1.4);
+  if (g.set?.kind === 'penalty' && g.set.team !== p.team) {
+    runTo(p, W / 2, own + out * 0.35, dt, g.time, 1);
+    return face(p, 0, out, dt);
+  }
+  const skill = keeperSkill(p);
 
   if (b.shot && b.owner == null && b.vy * out < -3) {
     // zarba: reaksiyadan keyin to'p o'tadigan nuqtaga siljiydi yoki sakraydi
@@ -367,6 +404,7 @@ export function runAI(g: GameState, dt: number, held: Record<Button, boolean>) {
 /** AI standart holatni o'zi bajaradi. */
 export function aiSetPiece(g: GameState, p: Sim) {
   const kind = g.set!.kind;
+  if (kind === 'penalty' || (kind === 'freeKick' && dist(p.x, p.y, W / 2, goalY(p.team)) < 27)) return shoot(g, p, rnd(0.45, 0.72));
   if (kind === 'throwIn') return throwIn(g, p, null);
   if (kind === 'corner') {
     const opt = choosePass(g, p, 'lob', null);

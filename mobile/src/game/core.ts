@@ -53,6 +53,9 @@ export type Sim = {
   stride: number;
   action: 'shoot' | 'tackle' | 'dive' | 'header' | 'throw' | null;
   actionT: number;
+  yellow: number;
+  /** Qizil kartochka: maydondan chiqarilgan. */
+  off: boolean;
 };
 
 export type Ball = {
@@ -75,7 +78,7 @@ export type Ball = {
   gkTried: boolean;
 };
 
-export type SetPieceKind = 'throwIn' | 'corner' | 'goalKick';
+export type SetPieceKind = 'throwIn' | 'corner' | 'goalKick' | 'freeKick' | 'penalty';
 export type SetPiece = { kind: SetPieceKind; team: Team; taker: number; x: number; y: number; ready: boolean; readyT: number };
 
 export type GameEvent =
@@ -85,6 +88,9 @@ export type GameEvent =
   | { type: 'kick' }
   | { type: 'post' }
   | { type: 'save' }
+  | { type: 'offside'; team: Team }
+  | { type: 'foul'; team: Team }
+  | { type: 'card'; red: boolean; team: Team; name: string }
   | { type: 'set'; kind: SetPieceKind; team: Team };
 
 export type Button = 'a' | 'b' | 'c';
@@ -118,6 +124,10 @@ export type GameState = {
   charge: { btn: Button; t: number } | null;
   /** To'p kelguncha bosilgan harakat: birinchi tegishdayoq bajariladi. */
   buffer: { kind: KickKind; power: number; t: number } | null;
+  /** Oxirgi pas paytida ofsaydda turgan futbolchilar. */
+  offside: number[];
+  /** Hakam hali hushtak chalmagan qoidabuzarlik. */
+  foul: { by: number; x: number; y: number; card: 0 | 1 | 2 } | null;
   prev: Record<Button, boolean>;
   /** Bo'sh to'pning kelajakdagi yo'li (PRED_DT qadam bilan). */
   pred: { x: number; y: number; z: number }[];
@@ -149,6 +159,15 @@ export function newBall(): Ball {
     owner: null, lastTouch: 0, lastKicker: null, shot: false, age: 0, gkTried: false,
   };
 }
+
+/** Ofsayd chizig'i (hujum chuqurligida): raqibning oxiridan ikkinchisi, to'p yoki maydon o'rtasi. */
+export function offsideLine(g: GameState, team: Team) {
+  const d = g.players.filter((o) => o.team !== team && !o.off).map((o) => depthOf(team, o.y)).sort((a, b) => b - a);
+  return Math.max(0.5, d[1] ?? 1, depthOf(team, g.ball.y));
+}
+
+/** Darvozabon mahorati: umumiy reyting. Boshqa pozitsiyadagi odam darvozada ancha kuchsiz. */
+export const keeperSkill = (p: Sim) => clamp(((p.position === 'GK' ? 1 : 0.55) * p.rating) / 100, 0.35, 1.1);
 
 // ---------------------------------------------------------------- futbolchi harakati
 

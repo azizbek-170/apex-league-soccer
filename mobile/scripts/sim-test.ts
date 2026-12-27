@@ -49,6 +49,7 @@ function lab(x: number, y: number, rating = 80) {
   g.pausedFor = 0;
   const me = g.players[10];
   for (const p of g.players) if (p !== me && !p.isGK) Object.assign(p, { x: p.team ? 2 : 66, y: 100, stunT: 60 });
+  Object.assign(g.players[12], { y: 1 }); // burchakdagi himoyachi: sheriklar ofsaydda qolmaydi
   Object.assign(me, { x, y, vx: 0, vy: 0, hx: 0, hy: -1 });
   g.ball.owner = me.idx;
   g.ball.x = x;
@@ -141,6 +142,7 @@ function mechanics() {
   const { g, me } = lab(34, 40);
   const m = g.players[9];
   Object.assign(m, { x: 34, y: 18, stunT: 0 });
+  Object.assign(g.players[15], { x: 2, y: 8 }); // ofsayd bo'lmasin
   groundPass(g, me, 'pass', { x: 0, y: -1 });
   run(g, 0.1, { jx: 0, jy: -1, a: true });
   run(g, 3, { jx: 0, jy: -1 }, () => g.ball.shot || g.phase !== 'play');
@@ -155,11 +157,54 @@ function mechanics() {
   run(g, 1, idle, () => g.phase === 'set');
   check('aut beriladi', g.set?.kind === 'throwIn' && g.set.team === 1);
 }
+{
+  // penalti: qoidabuzarlik jarima maydonida, 60-90% gol
+  let goals = 0;
+  let pens = 0;
+  const N = 200;
+  for (let i = 0; i < N; i++) {
+    seed(700 + i);
+    const { g } = lab(34, 14, 78);
+    g.auto = true;
+    const d = g.players.find((p) => p.team === 1 && !p.isGK)!;
+    g.foul = { by: d.idx, x: 34, y: 13, card: 0 };
+    step(g, DT, idle);
+    if (g.set?.kind === 'penalty') pens++;
+    run(g, 9, idle, () => g.phase === 'goal' || (g.phase === 'play' && !g.ball.shot && g.ball.age > 0.8));
+    if (g.score[0]) goals++;
+  }
+  check('penalti beriladi va hayotiy foizda kiradi', pens === N && goals > N * 0.6 && goals < N * 0.92, `gol ${goals}/${N}`);
+}
+{
+  // foydalanuvchi penaltini A bilan tepadi
+  seed(8);
+  const { g } = lab(34, 14, 85);
+  const d = g.players.find((p) => p.team === 1 && !p.isGK)!;
+  g.foul = { by: d.idx, x: 34, y: 13, card: 2 };
+  step(g, DT, idle);
+  const red = g.events.some((e) => e.type === 'card' && e.red);
+  run(g, 4.5, idle);
+  const waits = g.phase === 'set' && g.set?.ready === true;
+  run(g, 0.4, { jx: 0, jy: 0, a: true });
+  run(g, 0.05, idle);
+  check('foydalanuvchi penaltisi: kutadi, A bilan tepiladi', waits && g.ball.shot);
+  check("qizil kartochka: futbolchi maydondan chiqadi", red && d.off && d.x < -100);
+}
+{
+  seed(9);
+  const { g, me } = lab(34, 40);
+  const m = g.players[9];
+  Object.assign(m, { x: 34, y: 18, stunT: 0 });
+  for (const p of g.players) if (p.team === 1 && !p.isGK) Object.assign(p, { x: 4, y: 34, stunT: 9 });
+  groundPass(g, me, 'pass', { x: 0, y: -1 });
+  run(g, 3, idle, () => g.phase === 'set');
+  check('ofsayd chalinadi', g.events.some((e) => e.type === 'offside') && g.set?.team === 1);
+}
 
 }
 
 // ------------------------------------------------ to'liq o'yinlar
-type Tally = { goals: [number, number]; shots: number; saves: number; posts: number; corners: number; outs: number; kicks: number; passOk: number; passAll: number; tackles: number; poss: [number, number]; ms: number; steps: number };
+type Tally = { goals: [number, number]; shots: number; saves: number; posts: number; corners: number; outs: number; kicks: number; passOk: number; passAll: number; tackles: number; fouls: number; pens: number; cards: number; offs: number; poss: [number, number]; ms: number; steps: number };
 
 function play(auto: boolean, r0: number, r1: number, s: number): Tally {
   seed(s);
@@ -168,7 +213,7 @@ function play(auto: boolean, r0: number, r1: number, s: number): Tally {
   const af = forms[(s + 1) % forms.length];
   const g = createGame(team(r0, hf), hf, team(r1, af), af, auto);
   if (g.players.length !== 22) throw new Error('expected 22 players');
-  const t: Tally = { goals: [0, 0], shots: 0, saves: 0, posts: 0, corners: 0, outs: 0, kicks: 0, passOk: 0, passAll: 0, tackles: 0, poss: [0, 0], ms: 0, steps: 0 };
+  const t: Tally = { goals: [0, 0], shots: 0, saves: 0, posts: 0, corners: 0, outs: 0, kicks: 0, passOk: 0, passAll: 0, tackles: 0, fouls: 0, pens: 0, cards: 0, offs: 0, poss: [0, 0], ms: 0, steps: 0 };
   let wasShot = false;
   let recv: number | null = null;
   let hold = 0;
@@ -207,6 +252,10 @@ function play(auto: boolean, r0: number, r1: number, s: number): Tally {
       if (e.type === 'save') t.saves++;
       if (e.type === 'post') t.posts++;
       if (e.type === 'kick') t.kicks++;
+      if (e.type === 'foul') t.fouls++;
+      if (e.type === 'card') t.cards++;
+      if (e.type === 'offside') t.offs++;
+      if (e.type === 'set' && e.kind === 'penalty') t.pens++;
       if (e.type === 'set') e.kind === 'corner' ? t.corners++ : t.outs++;
     }
   }
@@ -225,6 +274,7 @@ const report = (name: string, auto: boolean, r0: number, r1: number) => {
   console.log(
     `${name}: gol ${g0.toFixed(2)}-${g1.toFixed(2)} | zarba ${avg((t) => t.shots).toFixed(1)} seyv ${avg((t) => t.saves).toFixed(1)} ustun ${avg((t) => t.posts).toFixed(1)} burchak ${avg((t) => t.corners).toFixed(1)} aut/d.zarbasi ${avg((t) => t.outs).toFixed(1)} | pas ${avg((t) => t.passAll).toFixed(0)} aniq ${((100 * avg((t) => t.passOk)) / avg((t) => t.passAll)).toFixed(0)}% | to'p almashishi ${avg((t) => t.tackles).toFixed(0)} | egalik ${((100 * avg((t) => t.poss[0])) / avg((t) => t.poss[0] + t.poss[1])).toFixed(0)}% | ${(all.reduce((s, t) => s + t.ms, 0) / all.reduce((s, t) => s + t.steps, 0)).toFixed(4)} ms/qadam`,
   );
+  console.log(`    jarima ${avg((t) => t.fouls).toFixed(2)} penalti ${avg((t) => t.pens).toFixed(2)} kartochka ${avg((t) => t.cards).toFixed(2)} ofsayd ${avg((t) => t.offs).toFixed(2)}`);
   console.log('   ', all.slice(0, 14).map((t) => t.goals.join(':')).join('  '));
   return { g0, g1, pass: avg((t) => t.passOk) / avg((t) => t.passAll) };
 };

@@ -5,13 +5,14 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { Player } from '@/api/types';
-import { attackingButtons, CHARGE_TIME, createGame, type Input, minuteOf, step } from '@/game/engine';
+import { attackingButtons, CHARGE_TIME, createGame, type GameState, type Input, minuteOf, step } from '@/game/engine';
 
 import { capture, type Frame, Recorder, STRIDE } from './frame';
+import { Sound } from './sound';
 import { type Shot, World } from './world';
 
 export type Match3DText = Record<
-  'kickoff' | 'half' | 'corner' | 'throwIn' | 'goalKick' | 'woodwork' | 'keeperSave' | 'goal' | 'replay' | 'hint' | 'pause' | 'resume' | 'quit' |
+  'kickoff' | 'half' | 'corner' | 'throwIn' | 'goalKick' | 'freeKick' | 'penalty' | 'offside' | 'yellowCard' | 'redCard' | 'resumed' | 'sound' | 'on' | 'off' | 'woodwork' | 'keeperSave' | 'goal' | 'replay' | 'hint' | 'pause' | 'resume' | 'quit' |
   'btnShoot' | 'btnPass' | 'btnLob' | 'btnTackle' | 'btnPress' | 'btnSwitch',
   string
 >;
@@ -26,10 +27,17 @@ type Props = {
   opponentName: string;
   text: Match3DText;
   inset: { left: number; right: number; top: number };
+  /** Saqlangan o'yin (GameState JSON) yoki null. */
+  saved: string | null;
+  sound: boolean;
+  /** Har oshganda o'yin pauzaga o'tadi (Android "orqaga" tugmasi). */
+  pauseSignal: number;
   onReady: () => Promise<void>;
   onFail: (reason: string) => Promise<void>;
   onFinish: (goalsFor: number, goalsAgainst: number) => Promise<void>;
   onQuit: () => Promise<void>;
+  onSave: (state: string) => Promise<void>;
+  onSound: (on: boolean) => Promise<void>;
   onBuzz: (kind: 'light' | 'heavy' | 'goal') => Promise<void>;
   onPerf: (p: Perf) => Promise<void>;
   dom?: import('expo/dom').DOMProps;
@@ -61,22 +69,38 @@ export default function Match3D(props: Props) {
   const pad = useRef({ x: 0, y: 0, tap: { a: false, b: false, c: false }, held: { a: false, b: false, c: false } });
   const pausedRef = useRef(false);
   const skipRef = useRef(false);
+  const soundRef = useRef<Sound | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
 
   const [hud, setHud] = useState({ a: 0, b: 0, min: 0, attack: true });
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; card?: string } | null>(null);
+  const [sound, setSound] = useState(props.sound);
   const [goal, setGoal] = useState<{ scorer: string; mine: boolean } | null>(null);
   const [replay, setReplay] = useState(false);
   const [paused, setPaused] = useState(false);
   const [hint, setHint] = useState(true);
   pausedRef.current = paused;
+  const [signal, setSignal] = useState(props.pauseSignal);
+  if (signal !== props.pauseSignal) {
+    setSignal(props.pauseSignal);
+    setPaused(true);
+  }
 
   // o'yin sikli
   useEffect(() => {
     const cv = canvasRef.current!;
     const p0 = propsRef.current;
-    const g = createGame(p0.home, p0.homeFormation, p0.away, p0.awayFormation);
+    let g = createGame(p0.home, p0.homeFormation, p0.away, p0.awayFormation);
+    if (p0.saved) {
+      try {
+        const old = JSON.parse(p0.saved) as GameState;
+        if (old.players.length === g.players.length && !old.finished && old.players.every((p) => Number.isFinite(p.x + p.y + p.vx + p.vy))) g = old;
+      } catch {
+        // buzilgan yozuv: o'yin boshidan boshlanadi
+      }
+    }
+    const resumed = g.clock > 0;
     let world: World;
     try {
       world = new World(cv, g.players);
@@ -87,17 +111,29 @@ export default function Match3D(props: Props) {
     const fit = () => world.resize(window.innerWidth, window.innerHeight);
     fit();
     window.addEventListener('resize', fit);
-    const hide = () => document.hidden && !g.finished && setPaused(true);
+    const audio = new Sound(p0.sound);
+    soundRef.current = audio;
+    const store = () => {
+      if (!g.finished) propsRef.current.onSave(JSON.stringify({ ...g, events: [] }));
+    };
+    const hide = () => {
+      audio.quiet(document.hidden || pausedRef.current);
+      if (!document.hidden || g.finished) return;
+      setPaused(true);
+      store();
+    };
     document.addEventListener('visibilitychange', hide);
 
     const timers: ReturnType<typeof setTimeout>[] = [];
     let toastT: ReturnType<typeof setTimeout> | undefined;
-    const say = (m: string) => {
-      setToast(m);
+    const say = (m: string, card?: string) => {
+      setToast({ text: m, card });
       clearTimeout(toastT);
-      toastT = setTimeout(() => setToast(null), 1500);
+      toastT = setTimeout(() => setToast(null), card ? 2600 : 1500);
     };
-    say(p0.text.kickoff);
+    say(resumed ? p0.text.resumed : p0.text.kickoff);
+    if (resumed) setPaused(true);
+    else audio.whistle(0.5);
     timers.push(setTimeout(() => setHint(false), 7000));
 
     const rec = new Recorder();
@@ -110,6 +146,8 @@ export default function Match3D(props: Props) {
     let lastHud = '';
     let mapT = 0;
     let lead = 0;
+    let saveT = 0;
+    let toastHold = 0;
     // o'lchov
     let n = 0;
     let sum = 0;
@@ -120,9 +158,15 @@ export default function Match3D(props: Props) {
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      const raw = now - last;
+      // rAF vaqti ba'zan performance.now() dan orqada bo'ladi: manfiy qadam futbolchilarni NaN qilib yuborardi
+      const raw = Math.max(0, now - last);
       last = now;
-      if (pausedRef.current || (g.finished && ready)) return;
+      if (ready) audio.quiet(pausedRef.current || document.hidden);
+      if ((pausedRef.current && ready) || (g.finished && ready)) return;
+      if ((saveT += raw) > 10000 && !g.finished) {
+        saveT = 0;
+        store();
+      }
       // kadr sekin bo'lsa ham o'yin vaqti haqiqiy vaqt bilan yuradi (o'yin "sekin" bo'lib qolmaydi)
       const dt = Math.min(0.25, raw / 1000);
       const t0 = performance.now();
@@ -156,20 +200,47 @@ export default function Match3D(props: Props) {
           const P = propsRef.current;
           if (ev.type === 'goal') {
             goalAt = g.clock;
+            audio.net();
+            audio.roar(ev.team === 0 ? 1 : 0.55);
+            audio.whistle(0.7);
             goalX = Math.sign(-g.ball.y + 52.5) * 52.5;
             timers.push(
               setTimeout(() => setGoal({ scorer: ev.scorer, mine: ev.team === 0 }), 700),
               setTimeout(() => setGoal(null), 4000),
             );
             P.onBuzz('goal');
-          } else if (ev.type === 'half') say(P.text.half);
-          else if (ev.type === 'set') say(P.text[ev.kind]);
+          } else if (ev.type === 'half') {
+            say(P.text.half);
+            audio.whistle(0.4, 0.8);
+          } else if (ev.type === 'kick') audio.kick(Math.hypot(g.ball.vx, g.ball.vy));
+          else if (ev.type === 'foul') audio.whistle(0.45);
+          else if (ev.type === 'offside') {
+            audio.whistle(0.3);
+            toastHold = now + 1500;
+            say(P.text.offside);
+          } else if (ev.type === 'card') {
+            toastHold = now + 2600;
+            audio.roar(ev.red ? 0.7 : 0.35);
+            say(`${ev.red ? P.text.redCard : P.text.yellowCard} · ${ev.name}`, ev.red ? '#e5202b' : '#ffd21f');
+          } else if (ev.type === 'set') {
+            if (now > toastHold) say(P.text[ev.kind]);
+            if (ev.kind === 'penalty') audio.roar(0.7);
+          }
           else if (ev.type === 'post') {
             say(P.text.woodwork);
+            audio.post();
+            audio.roar(0.6);
             P.onBuzz('heavy');
-          } else if (ev.type === 'save') say(P.text.keeperSave);
-          else if (ev.type === 'full') P.onFinish(g.score[0], g.score[1]);
+          } else if (ev.type === 'save') {
+            say(P.text.keeperSave);
+            audio.save();
+            audio.roar(0.4);
+          } else if (ev.type === 'full') {
+            audio.whistle(0.3, 0.3, 0.9);
+            P.onFinish(g.score[0], g.score[1]);
+          }
         }
+        audio.crowdAt(Math.max(0, Math.abs(g.ball.y - 52.5) - 20) / 32, dt);
         frame = capture(g);
         if (wasGoal && g.phase !== 'goal') {
           const frames = rec.cut(goalAt - REPLAY_BEFORE, goalAt + REPLAY_AFTER);
@@ -247,6 +318,7 @@ export default function Match3D(props: Props) {
       timers.forEach(clearTimeout);
       window.removeEventListener('resize', fit);
       document.removeEventListener('visibilitychange', hide);
+      audio.dispose();
       world.dispose();
     };
   }, []);
@@ -266,6 +338,7 @@ export default function Match3D(props: Props) {
   };
 
   const down = (e: React.PointerEvent) => {
+    soundRef.current?.unlock();
     if (replay) {
       skipRef.current = true;
       return;
@@ -376,7 +449,10 @@ export default function Match3D(props: Props) {
       </div>
       <canvas ref={mapRef} width={240} height={156} style={{ ...S.map, right: inset.right + 10, visibility: controls ? 'visible' : 'hidden' }} />
 
-      {toast && controls && <div style={S.toast}>{toast}</div>}
+      {toast && controls && <div style={S.toast}>
+          {toast.card && <i style={{ display: 'inline-block', width: 12, height: 17, borderRadius: 2, background: toast.card, marginRight: 8, verticalAlign: -3 }} />}
+          {toast.text}
+        </div>}
       {hint && controls && <div style={S.hint}>{text.hint}</div>}
       {goal && (
         <div style={S.goal} className="als-pop">
@@ -389,6 +465,15 @@ export default function Match3D(props: Props) {
         <div style={S.modal}>
           <b style={{ fontSize: 26 }}>{text.pause}</b>
           <button style={{ ...S.big, background: '#3df5a0', color: '#06281a' }} onClick={() => setPaused(false)}>{text.resume}</button>
+          <button
+            style={{ ...S.big, background: '#ffffff1f', color: '#fff' }}
+            onClick={() => {
+              setSound(!sound);
+              soundRef.current?.set(!sound);
+              props.onSound(!sound);
+            }}>
+            {text.sound}: {sound ? text.on : text.off}
+          </button>
           <button style={{ ...S.big, background: '#ff5a6a', color: '#fff' }} onClick={() => props.onQuit()}>{text.quit}</button>
         </div>
       )}

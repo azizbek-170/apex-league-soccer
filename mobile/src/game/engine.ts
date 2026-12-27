@@ -3,10 +3,10 @@
 import type { Player } from '@/api/types';
 import { FORMATIONS } from '@/shared/rules';
 
-import { type Dir, gain, keeperOf, kick, knock, lob, shoot, slide, slideContact, standTackle, throwIn } from './actions';
+import { choosePass, clear, type Dir, gain, groundPass, keeperOf, kick, knock, lob, shoot, slide, slideContact, standTackle, throwIn } from './actions';
 import { aiSetPiece, possession, runAI } from './ai';
 import {
-  type Button, clamp, depthOf, dist, drive, face, fwd, type GameState, goalY, GOAL_HALF, GOAL_HEIGHT, H, intercept, type KickKind,
+  type Button, clamp, depthOf, dist, drive, face, fwd, type GameState, goalY, GOAL_HALF, GOAL_HEIGHT, H, intercept, keeperSkill, type KickKind,
   MATCH_SECONDS, maxSpeed, moveBall, newBall, other, predict, rand, rnd, runTo, type SetPieceKind, type Sim, type Team, W,
 } from './core';
 
@@ -51,7 +51,7 @@ function makeSim(p: Player, team: Team, idx: number, slot: Slot, range: [number,
     isGK: slot.pos === 'GK',
     tx: home.x, ty: home.y, mul: 0.7,
     runT: 0, kickCooldown: 0, tackleCd: 0, stunT: 0, slideT: 0, slideHit: false, diveT: 0, diveDir: 0,
-    holdT: 0, stride: idx, action: null, actionT: 0,
+    holdT: 0, stride: idx, action: null, actionT: 0, yellow: 0, off: false,
   };
 }
 
@@ -70,7 +70,7 @@ export function createGame(home: Player[], homeFormation: string, away: Player[]
   const g: GameState = {
     players, ball: newBall(), score: [0, 0], time: 0, clock: 0, controlled: -1, auto,
     phase: 'play', phaseT: 0, set: null, nextKick: 0, scorer: null, pausedFor: 1.2, half: 1, finished: false,
-    events: [], aiTimer: 0, switchLock: 0, receiver: null, charge: null, buffer: null,
+    events: [], aiTimer: 0, switchLock: 0, receiver: null, charge: null, buffer: null, offside: [], foul: null,
     prev: { a: false, b: false, c: false }, pred: [],
   };
   kickoff(g, 0);
@@ -78,7 +78,10 @@ export function createGame(home: Player[], homeFormation: string, away: Player[]
 }
 
 function kickoff(g: GameState, team: Team) {
+  g.foul = null;
+  g.offside = [];
   for (const p of g.players) {
+    if (p.off) continue;
     p.x = p.homeX;
     p.y = p.team === 0 ? Math.max(p.homeY, H / 2 + 2) : Math.min(p.homeY, H / 2 - 2);
     // markaziy aylana: raqiblar 9 m uzoqda
@@ -92,7 +95,7 @@ function kickoff(g: GameState, team: Team) {
     p.action = null;
   }
   const striker = g.players
-    .filter((p) => p.team === team && !p.isGK)
+    .filter((p) => p.team === team && !p.isGK && !p.off)
     .reduce((a, b) => (Math.abs(a.homeY - H / 2) <= Math.abs(b.homeY - H / 2) ? a : b));
   striker.x = W / 2;
   striker.y = H / 2 - fwd(team) * 0.7;
@@ -110,7 +113,7 @@ function kickoff(g: GameState, team: Team) {
 function nearestMine(g: GameState, except: number) {
   const b = g.ball;
   const score = (p: Sim) => dist(p.x, p.y, b.x, b.y + 1.5) + (p.stunT > 0.2 ? 5 : 0);
-  return g.players.filter((p) => p.team === 0 && !p.isGK && p.idx !== except).reduce((a, c) => (score(a) <= score(c) ? a : c));
+  return g.players.filter((p) => p.team === 0 && !p.isGK && !p.off && p.idx !== except).reduce((a, c) => (score(a) <= score(c) ? a : c));
 }
 
 /**
@@ -213,17 +216,23 @@ function control(g: GameState, dt: number, input: Input) {
 
 function beginSet(g: GameState, kind: SetPieceKind, team: Team, x: number, y: number) {
   const b = g.ball;
+  const near = kind === 'penalty' || (kind === 'freeKick' && dist(x, y, W / 2, goalY(team)) < 30);
+  const men = g.players.filter((p) => p.team === team && !p.isGK && !p.off);
   Object.assign(b, { x, y, z: 0, vx: 0, vy: 0, vz: 0, curve: 0, owner: null, shot: false });
   g.receiver = null;
   g.charge = g.buffer = null;
   const taker =
     kind === 'goalKick'
       ? keeperOf(g, team)
-      : g.players.filter((p) => p.team === team && !p.isGK).reduce((a, c) => (dist(a.x, a.y, x, y) <= dist(c.x, c.y, x, y) ? a : c));
+      : near
+        ? men.reduce((a, c) => (a.stats.shooting >= c.stats.shooting ? a : c)) // eng yaxshi zarbachi tepadi
+        : men.reduce((a, c) => (dist(a.x, a.y, x, y) <= dist(c.x, c.y, x, y) ? a : c));
+  g.offside = [];
+  g.foul = null;
   g.phase = 'set';
   g.phaseT = 0;
   g.set = { kind, team, taker: taker.idx, x, y, ready: false, readyT: 0 };
-  for (const p of g.players) p.runT = p.slideT = p.stunT = 0;
+  for (const p of g.players) if (!p.off) p.runT = p.slideT = p.stunT = 0;
   if (team === 0 && !g.auto) g.controlled = taker.idx;
   else if (!g.auto && g.players[g.controlled].isGK) g.controlled = nearestMine(g, -1).idx;
   b.lastTouch = team;
@@ -238,40 +247,100 @@ function stepSet(g: GameState, dt: number, input: Input) {
   g.phaseT += dt;
   const back = s.kind === 'throwIn' ? 0 : 0.8;
   const inX = Math.sign(W / 2 - s.x) || 1;
-  const px = s.kind === 'goalKick' ? s.x : s.x - inX * back * 0.5;
-  const py = s.y - fwd(s.team) * (s.kind === 'goalKick' ? back : 0);
+  const direct = s.kind === 'freeKick' || s.kind === 'penalty';
+  const gd = dist(s.x, s.y, W / 2, goalY(s.team)) || 1;
+  const gx = (W / 2 - s.x) / gd;
+  const gy = (goalY(s.team) - s.y) / gd;
+  const px = direct ? s.x - gx * 0.9 : s.kind === 'goalKick' ? s.x : s.x - inX * back * 0.5;
+  const py = direct ? s.y - gy * 0.9 : s.y - fwd(s.team) * (s.kind === 'goalKick' ? back : 0);
+  const settle = s.kind === 'penalty' ? 3 : direct ? 1.8 : 0.9; // devor va boshqalar joylashguncha
   const user = !g.auto && s.team === 0;
   if (!s.ready) {
     const d = dist(p.x, p.y, px, py);
-    if (d < 0.5 || g.phaseT > 2.4) {
-      if (g.phaseT > 0.9) {
+    if (d < 0.5 || g.phaseT > settle + 1.5) {
+      if (g.phaseT > settle) {
         p.x = px;
         p.y = py;
         p.vx = p.vy = 0;
         s.ready = true;
       } else drive(p, 0, 0, dt);
     } else runTo(p, px, py, dt, g.time, Math.max(1.5, d / 9));
-    p.hx = s.kind === 'goalKick' ? 0 : inX;
-    p.hy = s.kind === 'goalKick' ? fwd(s.team) : 0;
+    p.hx = direct ? gx : s.kind === 'goalKick' ? 0 : inX;
+    p.hy = direct ? gy : s.kind === 'goalKick' ? fwd(s.team) : 0;
   } else {
     s.readyT += dt;
     p.vx = p.vy = 0;
     if (s.kind === 'throwIn') b.z = 1.9;
     const jm = Math.hypot(input.jx, input.jy);
     const dir: Dir = user && jm > 0.25 ? { x: input.jx / jm, y: input.jy / jm } : null;
-    if (dir) face(p, dir.x, dir.y, dt);
+    if (dir && !direct) face(p, dir.x, dir.y, dt);
     const pressed = (k: Button) => user && !!input[k] && !g.prev[k];
-    const go = user ? pressed('a') || pressed('b') || pressed('c') || s.readyT > 5 : s.readyT > 0.7;
+    if (direct && user) {
+      // A ushlab kuch yig'iladi, joystick burchakni tanlaydi; B = pas, C = oshirma
+      let shot = s.readyT > 9 ? 0.5 : 0;
+      if (g.charge) {
+        g.charge.t += dt;
+        if (!input.a || g.charge.t > CHARGE_TIME * 1.35) shot = clamp(g.charge.t / CHARGE_TIME, 0.15, 1);
+      } else if (pressed('a')) g.charge = { btn: 'a', t: 0 };
+      if (shot) shoot(g, p, shot, dir);
+      else if (s.kind === 'freeKick' && pressed('b')) kick(g, p, 'pass', 0, dir);
+      else if (s.kind === 'freeKick' && pressed('c')) lob(g, p, dir);
+      else return;
+      return kicked(g, p);
+    }
+    const go = user ? pressed('a') || pressed('b') || pressed('c') || s.readyT > 5 : s.readyT > (direct ? 1.1 : 0.7);
     if (go) {
       if (!user) aiSetPiece(g, p);
       else if (s.kind === 'throwIn') throwIn(g, p, dir);
       else if (pressed('b')) kick(g, p, 'pass', 0, dir);
       else lob(g, p, dir);
-      p.kickCooldown = 0.8;
-      g.phase = 'play';
-      g.set = null;
+      kicked(g, p);
     }
   }
+}
+
+/** Standart zarba tepildi: o'yin davom etadi. Penaltida darvozabon bir tomonni oldindan tanlaydi. */
+function kicked(g: GameState, p: Sim) {
+  if (g.set!.kind === 'penalty') {
+    const gk = keeperOf(g, other(p.team));
+    const r = rand();
+    if (r > 0.15) {
+      const guess = rand() < 0.42 + keeperSkill(gk) * 0.12;
+      const right = Math.sign(g.ball.vx) || 1;
+      gk.diveDir = guess ? right : -right;
+      gk.vx = gk.diveDir * rnd(3.2, 5.6);
+      gk.vy = 0;
+      gk.diveT = 0.75;
+      gk.action = 'dive';
+      gk.actionT = 0.85;
+    }
+  }
+  p.kickCooldown = 0.8;
+  g.phase = 'play';
+  g.set = null;
+}
+
+/** Hakam: qoidabuzarlikdan keyin jarima zarbasi yoki penalti, kerak bo'lsa kartochka. */
+function whistleFoul(g: GameState) {
+  const f = g.foul!;
+  const by = g.players[f.by];
+  const team = other(by.team);
+  const gy = goalY(team);
+  const inBox = Math.abs(f.y - gy) < 16.5 && Math.abs(f.x - W / 2) < 20.15;
+  g.events.push({ type: 'foul', team: by.team });
+  let red = f.card === 2;
+  if (f.card === 1 && ++by.yellow >= 2) red = true;
+  if (red) {
+    by.off = true;
+    by.x = by.tx = by.homeX = -400;
+    by.vx = by.vy = by.slideT = by.actionT = 0;
+    by.action = null;
+    by.stunT = by.kickCooldown = 1e9;
+  }
+  if (inBox) beginSet(g, 'penalty', team, W / 2, gy - fwd(team) * 11);
+  else beginSet(g, 'freeKick', team, clamp(f.x, 0.5, W - 0.5), clamp(f.y, 1, H - 1));
+  if (g.controlled === by.idx) g.controlled = nearestMine(g, by.idx).idx;
+  if (f.card) g.events.push({ type: 'card', red, team: by.team, name: by.name });
 }
 
 /** Raqiblar standart holatda to'pdan uzoq turadi. */
@@ -279,7 +348,7 @@ function keepAway(g: GameState) {
   const s = g.set!;
   const r = s.kind === 'throwIn' ? 3 : 9;
   for (const p of g.players) {
-    if (p.team === s.team) continue;
+    if (p.team === s.team || p.off || (p.isGK && s.kind === 'penalty')) continue;
     const d = dist(p.x, p.y, s.x, s.y);
     if (d >= r || d === 0) continue;
     p.x += ((p.x - s.x) / d) * Math.min(0.15, r - d);
@@ -294,7 +363,7 @@ function scoreGoal(g: GameState, team: Team) {
   g.score[team] += 1;
   let who = b.lastKicker != null ? g.players[b.lastKicker] : null;
   if (!who || who.team !== team) {
-    who = g.players.filter((p) => p.team === team && !p.isGK).reduce((a, c) => (dist(a.x, a.y, b.x, b.y) <= dist(c.x, c.y, b.x, b.y) ? a : c));
+    who = g.players.filter((p) => p.team === team && !p.isGK && !p.off).reduce((a, c) => (dist(a.x, a.y, b.x, b.y) <= dist(c.x, c.y, b.x, b.y) ? a : c));
   }
   if (b.owner != null) {
     b.vx = g.players[b.owner].vx;
@@ -334,6 +403,7 @@ function stepGoal(g: GameState, dt: number) {
   }
   const hero = g.players[g.scorer!];
   for (const p of g.players) {
+    if (p.off) continue;
     p.actionT = Math.max(0, p.actionT - dt);
     if (p.actionT === 0) p.action = null;
     if (p.diveT > 0 || p.slideT > 0) {
@@ -357,6 +427,7 @@ function stepGoal(g: GameState, dt: number) {
 function integrate(g: GameState, dt: number) {
   const ps = g.players;
   for (const p of ps) {
+    if (p.off) continue;
     p.stride += Math.hypot(p.vx, p.vy) * dt;
     p.x = clamp(p.x + p.vx * dt, -1, W + 1);
     p.y = clamp(p.y + p.vy * dt, -1.2, H + 1.2);
@@ -426,7 +497,7 @@ function keeperContact(g: GameState, p: Sim) {
   if (p.kickCooldown > 0) return false;
   const boxY = Math.abs(b.y - goalY(other(p.team)));
   if (boxY > 16.5 || Math.abs(b.x - W / 2) > 20.15) return false;
-  const skill = clamp(p.stats.tackling / 100, 0.4, 1.4);
+  const skill = keeperSkill(p);
   const speed = Math.hypot(b.vx, b.vy);
   if (b.shot) {
     if (b.gkTried || Math.abs(b.y - p.y) > 0.45) return false;
@@ -454,7 +525,14 @@ function keeperContact(g: GameState, p: Sim) {
     return true;
   }
   if (b.z < 2.5 && dist(p.x, p.y, b.x, b.y) < 1.15) {
-    // sherikning ataylab bergan pasini oyog'i bilan emas, soddalik uchun qo'li bilan oladi
+    const from = b.lastKicker != null ? g.players[b.lastKicker] : null;
+    if (from && from !== p && from.team === p.team && b.lastTouch === p.team && b.z < 0.8) {
+      // sherik ataylab bergan pasni qo'l bilan olish mumkin emas: oyog'i bilan o'ynaydi
+      const opt = choosePass(g, p, 'pass', null);
+      if (opt && opt.risk < 0.2) groundPass(g, p, 'pass', null, opt);
+      else clear(g, p);
+      return true;
+    }
     gain(g, p);
     return true;
   }
@@ -481,6 +559,12 @@ function contacts(g: GameState) {
   }
   if (!best || b.z > 2.25) return;
   const p = best;
+  if (g.offside.includes(p.idx)) {
+    const at = [clamp(p.x, 1, W - 1), clamp(p.y, 1, H - 1)];
+    beginSet(g, 'freeKick', other(p.team), at[0], at[1]);
+    g.events.push({ type: 'offside', team: p.team });
+    return;
+  }
   const inc = Math.hypot(b.vx - p.vx, b.vy - p.vy);
   const isUser = p.idx === g.controlled;
 
@@ -588,6 +672,7 @@ function stepBall(g: GameState, dt: number) {
 }
 
 export function step(g: GameState, dt: number, input: Input) {
+  if (!(dt > 0)) return;
   if (g.finished) return;
   g.clock += dt;
   if (g.pausedFor > 0) {
@@ -667,6 +752,10 @@ export function step(g: GameState, dt: number, input: Input) {
   g.prev = { a: !!input.a, b: !!input.b, c: !!input.c };
   integrate(g, dt);
   if (g.phase === 'play') stepBall(g, dt);
+  if (g.foul) {
+    if (g.phase === 'play') whistleFoul(g);
+    else g.foul = null;
+  }
 }
 
 export function minuteOf(g: GameState) {

@@ -40,7 +40,28 @@ export function errorKey(e: unknown): TKey {
       return 'networkError';
     case 'config':
       return 'configError';
+    case 'name_taken':
+      return 'errNameTaken';
+    case 'invalid_name':
+      return 'errNameShort';
+    case 'need_goalkeeper':
+      return 'errGoalkeeper';
+    case 'lineup_incomplete':
+      return 'errLineup11';
+    case 'league_finished':
+      return 'errLeagueFinished';
+    case 'season_in_progress':
+      return 'errSeasonRunning';
+    case 'already_claimed':
+      return 'claimed';
+    case 'tier_locked':
+      return 'errTierLocked';
+    case 'conflict':
+      return 'errConflict';
+    case 'player_not_found':
+    case 'owned_player_not_found':
+      return 'errPlayerGone';
     default:
-      return 'errorTitle';
+      return e instanceof ApiError && e.status >= 500 ? 'errServer' : 'errorTitle';
   }
 }

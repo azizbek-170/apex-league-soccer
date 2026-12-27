@@ -181,6 +181,12 @@ def test_lineup_swap_and_formation(client):
     assert r.status_code == 200
     body = r.json()
     assert body["formation"] == "4-4-2" and body["slots"][5]["player"]["owned_id"] == bench
+    gk_out = slots[:]
+    gk_out[0], gk_out[1] = gk_out[1], gk_out[0]
+    r = client.put("/squad/lineup", headers=H, json={"formation": "4-4-2", "slots": gk_out})
+    assert r.status_code == 422 and r.json()["detail"] == "need_goalkeeper"
+    hole = [None, *slots[1:]]
+    assert client.put("/squad/lineup", headers=H, json={"formation": "4-4-2", "slots": hole}).json()["detail"] == "lineup_incomplete"
     dup = slots[:]
     dup[1] = dup[2]
     assert client.put("/squad/lineup", headers=H, json={"formation": "4-3-3", "slots": dup}).status_code == 422
@@ -280,6 +286,53 @@ def test_release_refunds_paid_price_only(client):
     assert after == before
     after2 = client.delete(f"/squad/{bought['owned_id']}", headers=H).json()["dollars"]
     assert after2 == after + bought["price"] * 25 // 100
+
+
+def test_release_starter_keeps_rest_of_lineup(client):
+    lu = client.get("/squad/lineup", headers=H).json()
+    slots = [s["player"]["owned_id"] for s in lu["slots"]]
+    slots[1:] = slots[1:][::-1]  # ataylab g'alati, qo'lda tuzilgan tarkib
+    assert client.put("/squad/lineup", headers=H, json={"formation": "4-3-3", "slots": slots}).status_code == 200
+    assert client.delete(f"/squad/{slots[5]}", headers=H).status_code == 200
+    after = [s["player"]["owned_id"] for s in client.get("/squad/lineup", headers=H).json()["slots"]]
+    assert [a for i, a in enumerate(after) if i != 5] == [s for i, s in enumerate(slots) if i != 5]
+    assert after[5] not in slots
+
+
+@pytest.mark.parametrize("name,code,detail", [
+    ("Arsenal", 409, "name_taken"), (" real  MADRID ", 409, "name_taken"), ("    ", 422, "invalid_name"),
+])
+def test_team_name_rejected(client, name, code, detail):
+    r = client.patch("/me", headers=H, json={"team_name": name})
+    assert r.status_code == code and r.json()["detail"] == detail
+    assert client.get("/me", headers=H).json()["team_name"] == "ALS United"
+
+
+def test_match_key_is_idempotent(client):
+    body = {"goals_for": 2, "goals_against": 1, "mode": "league", "match_key": "match-key-0001"}
+    first = client.post("/matches", headers=H, json=body).json()
+    assert client.post("/matches", headers=H, json=body).json() == first
+    assert client.get("/league", headers=H).json()["round"] == 1
+    assert client.get("/me", headers=H).json()["dollars"] == first["balance_dollars"]
+    from concurrent.futures import ThreadPoolExecutor
+    body["match_key"] = "match-key-0002"
+    with ThreadPoolExecutor(6) as ex:
+        out = list(ex.map(lambda _: client.post("/matches", headers=H, json=body).json(), range(6)))
+    assert all(o == out[0] for o in out) and client.get("/league", headers=H).json()["round"] == 2
+
+
+def test_opponent_never_shares_players_and_varies_formation(client):
+    _sql("UPDATE profiles SET dollars = 999999")
+    for _ in range(12):
+        client.post("/scouts/common", headers=H)
+    mine = {p["id"] for p in client.get("/squad", headers=H).json()}
+    seen = set()
+    for seed in range(40):
+        o = client.get("/matches/opponent", headers=H, params={"seed": seed}).json()
+        ids = [p["id"] for p in o["players"]]
+        assert len(set(ids)) == 11 and not mine & set(ids) and o["players"][0]["position"] == "GK"
+        seen.add(o["formation"])
+    assert len(seen) >= 2
 
 
 def test_quick_match_reward(client):

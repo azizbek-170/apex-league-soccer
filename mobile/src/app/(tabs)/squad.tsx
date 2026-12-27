@@ -120,6 +120,9 @@ export default function ManageTeam() {
   };
 
   const save = async () => {
+    const gk = shape.findIndex((sl) => sl.pos === 'GK');
+    const keeper = byId.get(cur.slots[gk] ?? -1);
+    if (keeper?.position !== 'GK' && all.some((p) => p.position === 'GK')) return Alert.alert(t('manageTeam'), t('errGoalkeeper'));
     setSaving(true);
     try {
       lineup.setData(await api.saveLineup(cur.formation, cur.slots));

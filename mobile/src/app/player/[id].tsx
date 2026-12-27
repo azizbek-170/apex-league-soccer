@@ -11,6 +11,7 @@ import { Button, CurrencyBar, ErrorView, Loading, Screen, StatBar, styles as ui 
 import { useAsync } from '@/hooks/useAsync';
 import { errorKey, useProfile } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
+import { ask } from '@/lib/ask';
 import type { TKey } from '@/i18n/translations';
 import { MAX_UPGRADE, STAT_SHORT } from '@/shared/rules';
 import { C } from '@/theme/colors';
@@ -63,10 +64,19 @@ export default function PlayerScreen() {
     }
   };
 
+  const confirmUpgrade = (currency: 'dollars' | 'diamonds') => {
+    if (!me) return;
+    const cost =
+      currency === 'dollars'
+        ? t('upgradeCoins', { cost: me.upgrade_cost.toLocaleString('en-US') })
+        : t('upgradeGems', { cost: me.upgrade_cost_diamonds });
+    ask(`${me.name} · ${me.rating} → ${me.rating + 1}`, cost, t('confirm'), t('cancel'), () => upgrade(currency));
+  };
+
   const release = () => {
     if (!me) return;
-    Alert.alert(me.name, t('release') + '?', [
-      { text: '✕', style: 'cancel' },
+    Alert.alert(me.name, t('releaseConfirm', { n: me.refund.toLocaleString('en-US') }), [
+      { text: t('cancel'), style: 'cancel' },
       {
         text: t('release'),
         style: 'destructive',
@@ -157,14 +167,14 @@ export default function PlayerScreen() {
                 <>
                   <Button
                     title={t('upgradeCoins', { cost: me.upgrade_cost.toLocaleString('en-US') })}
-                    onPress={() => upgrade('dollars')}
+                    onPress={() => confirmUpgrade('dollars')}
                     disabled={busy !== null}
                     loading={busy === 'dollars'}
                     variant="gold"
                   />
                   <Button
                     title={t('upgradeGems', { cost: me.upgrade_cost_diamonds })}
-                    onPress={() => upgrade('diamonds')}
+                    onPress={() => confirmUpgrade('diamonds')}
                     disabled={busy !== null}
                     loading={busy === 'diamonds'}
                     variant="ghost"

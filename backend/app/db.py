@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS matches (
     reward INTEGER NOT NULL,
     diamonds INTEGER NOT NULL DEFAULT 0,
     ap INTEGER NOT NULL DEFAULT 0,
+    match_key TEXT,
+    response TEXT,
     played_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS league_rows (
@@ -184,6 +186,12 @@ def init_db(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(profiles)")}
     if "league_id" not in cols:
         conn.execute("ALTER TABLE profiles ADD COLUMN league_id TEXT NOT NULL DEFAULT 'premier_league'")
+    match_cols = {r[1] for r in conn.execute("PRAGMA table_info(matches)")}
+    for col in ("match_key", "response"):
+        if col not in match_cols:
+            conn.execute(f"ALTER TABLE matches ADD COLUMN {col} TEXT")
+    # bitta o'yin natijasi (match_key) faqat bir marta yoziladi
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS matches_key ON matches(profile_id, match_key)")
     if conn.execute("SELECT COUNT(*) FROM players").fetchone()[0] == 0:
         _load_csv(conn, DATA_DIR / "players.csv", is_legend=False)
         _load_csv(conn, DATA_DIR / "legends.csv", is_legend=True)

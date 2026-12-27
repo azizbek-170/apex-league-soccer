@@ -26,7 +26,7 @@ export type Player = {
   photo_url: string | null;
 };
 
-export type OwnedPlayer = Player & { owned_id: number; upgrade_cost: number; upgrade_cost_diamonds: number };
+export type OwnedPlayer = Player & { owned_id: number; upgrade_cost: number; upgrade_cost_diamonds: number; refund: number };
 
 export type Profile = {
   id: number;

@@ -8,6 +8,7 @@ import { PlayerCard } from '@/components/PlayerCard';
 import { Button, CurrencyBar, ErrorView, Loading, Screen, styles as ui, usd } from '@/components/ui';
 import { errorKey, useMarket, usePacks, useProfile } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
+import { ask } from '@/lib/ask';
 import { STAT_SHORT } from '@/shared/rules';
 import { C } from '@/theme/colors';
 
@@ -38,6 +39,9 @@ export default function Market() {
       setBusy(null);
     }
   };
+
+  const confirm = (title: string, price: string, action: () => void) =>
+    ask(title, `${t('price')}: ${price}`, t('confirm'), t('cancel'), action);
 
   const buy = (p: Player) =>
     run(`buy-${p.id}`, async () => {
@@ -116,7 +120,7 @@ export default function Market() {
                       title={usd(p.price)}
                       variant={(profile.data?.dollars ?? 0) >= p.price ? 'primary' : 'ghost'}
                       loading={busy === `buy-${p.id}`}
-                      onPress={() => buy(p)}
+                      onPress={() => confirm(p.name, usd(p.price), () => buy(p))}
                       style={{ minWidth: 86, paddingVertical: 10 }}
                     />
                   )}
@@ -159,7 +163,9 @@ export default function Market() {
                   title={tab === 'scouts' ? usd(o.price) : `${o.price} 💎`}
                   variant={canPay ? (o.tier === 'legendary' ? 'gold' : 'primary') : 'ghost'}
                   loading={busy === `${tab}-${o.tier}`}
-                  onPress={() => openPack(tab, o)}
+                  onPress={() =>
+                    confirm(`${t(tab)} · ${t(TIER_KEY[o.tier])}`, tab === 'scouts' ? usd(o.price) : `${o.price} 💎`, () => openPack(tab, o))
+                  }
                   style={{ minWidth: 92, paddingVertical: 10 }}
                 />
               </View>

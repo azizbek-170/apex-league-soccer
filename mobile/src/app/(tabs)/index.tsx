@@ -86,7 +86,7 @@ export default function Hub() {
 
   const signLegend = (p: Player) => {
     Alert.alert(p.name, `${t('price')}: ${usd(p.price)}`, [
-      { text: '✕', style: 'cancel' },
+      { text: t('cancel'), style: 'cancel' },
       {
         text: t('sign'),
         onPress: async () => {

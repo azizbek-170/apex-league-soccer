@@ -1,7 +1,7 @@
 // To'p bilan harakatlar: zarba, past pas, bo'sh joyga pas, oshirma pas, olib qo'yish.
 import {
   airSpeed, airTime, clamp, depthOf, dist, fwd, type GameState, goalY, GOAL_HALF, H, type KickKind, liftFor, maxSpeed,
-  other, predict, rand, rnd, type Sim, solveGround, type Team, W, yAt,
+  offsideLine, other, predict, rand, rnd, type Sim, solveGround, type Team, W, yAt,
 } from './core';
 
 export type Dir = { x: number; y: number } | null;
@@ -18,6 +18,7 @@ export function nearestOppDist(g: GameState, team: Team, x: number, y: number) {
 export function gain(g: GameState, p: Sim) {
   const b = g.ball;
   b.owner = p.idx;
+  g.offside = [];
   b.lastTouch = p.team;
   b.shot = false;
   b.curve = 0;
@@ -32,6 +33,7 @@ export function gain(g: GameState, p: Sim) {
 function release(g: GameState, p: Sim, vx: number, vy: number, vz: number, z0: number, animT: number) {
   const b = g.ball;
   b.owner = null;
+  g.offside = [];
   b.vx = vx;
   b.vy = vy;
   b.vz = vz;
@@ -118,8 +120,11 @@ export function choosePass(g: GameState, p: Sim, kind: 'pass' | 'through' | 'lob
   const f = fwd(p.team);
   const [min, max] = kind === 'lob' ? [11, 58] : kind === 'through' ? [6, 38] : [3.5, 40];
   let best: PassOption | null = null;
+  const line = g.phase === 'play' ? offsideLine(g, p.team) + 0.002 : 2;
   for (const m of g.players) {
     if (m.team !== p.team || m === p || m.isGK || m.stunT > 0) continue;
+    const off = depthOf(m.team, m.y) > line;
+    if (off && !dir && rand() < 0.9) continue; // AI ofsayddagi sherikka deyarli bermaydi
     let x = m.x;
     let y = m.y;
     let d = dist(p.x, p.y, x, y);
@@ -150,6 +155,7 @@ export function choosePass(g: GameState, p: Sim, kind: 'pass' | 'through' | 'lob
       score = clamp(progress, -12, 25) * 0.8 + open * 1.4 - risk * 24 - Math.max(0, d - 22) * 0.4;
       if (kind === 'through') score += m.runT > 0 ? 6 : 0;
     }
+    if (off) score -= 14;
     // markazdan uzatma: jarima maydonidagi sherik afzal
     if (kind === 'lob' && Math.abs(p.x - W / 2) > 13 && depthOf(p.team, p.y) > 0.72) {
       if (depthOf(p.team, m.y) > 0.83 && Math.abs(m.x - W / 2) < 13) score += 22;
@@ -157,6 +163,13 @@ export function choosePass(g: GameState, p: Sim, kind: 'pass' | 'through' | 'lob
     if (!best || score > best.score) best = { mate: m, x, y, d, score, risk };
   }
   return best;
+}
+
+/** Pas paytida ofsaydda turganlarni belgilaydi (aut, burchak va boshqa standart holatlarda qoida ishlamaydi). */
+function markOffside(g: GameState, p: Sim) {
+  if (g.phase !== 'play') return;
+  const line = offsideLine(g, p.team) + 0.003;
+  g.offside = g.players.filter((m) => m.team === p.team && m !== p && !m.off && depthOf(m.team, m.y) > line).map((m) => m.idx);
 }
 
 const lobTime = (d: number) => clamp(0.75 + d / 38, 0.95, 2.1);
@@ -189,6 +202,7 @@ export function groundPass(g: GameState, p: Sim, kind: 'pass' | 'through', dir: 
   const a = Math.atan2(ty - b.y, tx - b.x) + err;
   const v = Math.min(27, solveGround(d, kind === 'through' ? 4.5 : 6.5).v);
   release(g, p, Math.cos(a) * v, Math.sin(a) * v, 0, Math.min(b.z, 0.3), 0.26);
+  markOffside(g, p);
   setReceiver(g, p, opt?.mate ?? null);
   return !!opt;
 }
@@ -208,6 +222,7 @@ export function lob(g: GameState, p: Sim, dir: Dir = null, option?: PassOption |
   const t = lobTime(d);
   const v = airSpeed(d, t);
   release(g, p, ((tx - b.x) / d) * v, ((ty - b.y) / d) * v, liftFor(b.z, 0.5, t), b.z, 0.32);
+  markOffside(g, p);
   setReceiver(g, p, opt?.mate ?? null);
   return !!opt;
 }
@@ -218,7 +233,7 @@ export function throwIn(g: GameState, p: Sim, dir: Dir) {
   let best: Sim | null = null;
   let score = -Infinity;
   for (const m of g.players) {
-    if (m.team !== p.team || m === p || m.isGK) continue;
+    if (m.team !== p.team || m === p || m.isGK || m.off) continue;
     const d = dist(p.x, p.y, m.x, m.y);
     if (d < 3 || d > 22) continue;
     let s = Math.min(6, nearestOppDist(g, p.team, m.x, m.y)) * 2 + (m.y - p.y) * fwd(p.team) * 0.15 - d * 0.2;
@@ -269,14 +284,23 @@ export function standTackle(g: GameState, p: Sim, boost = 1) {
   } else {
     p.tackleCd = 0.75;
     p.stunT = 0.28;
+    if (rand() < (behind < 1 ? 0.1 : 0.035)) commitFoul(g, p, o, rand() < 0.15 ? 1 : 0);
   }
   return true;
+}
+
+/** Qoidabuzarlik: hushtakni dvigatel shu qadam oxirida chaladi. */
+function commitFoul(g: GameState, p: Sim, o: Sim, card: 0 | 1 | 2) {
+  if (g.phase !== 'play' || g.foul) return;
+  o.stunT = Math.max(o.stunT, 0.8);
+  g.foul = { by: p.idx, x: g.ball.x, y: g.ball.y, card };
 }
 
 /** To'pni urib bo'shatish. */
 export function knock(g: GameState, p: Sim, vx: number, vy: number, vz = 0) {
   const b = g.ball;
   b.owner = null;
+  g.offside = [];
   b.vx = vx;
   b.vy = vy;
   b.vz = vz;
@@ -325,7 +349,15 @@ export function slideContact(g: GameState, p: Sim) {
     const def = p.stats.tackling;
     const atk = o.stats.control * 0.5 + o.stats.strength * 0.5;
     const behind = (p.x - o.x) * o.hx + (p.y - o.y) * o.hy < -0.2 ? 0.7 : 1;
-    if (rand() > clamp(0.68 + (def - atk) / 160, 0.3, 0.92) * behind) return;
+    if (rand() > clamp(0.68 + (def - atk) / 160, 0.3, 0.92) * behind) {
+      // to'pga emas, oyoqqa: orqadan sirpanish deyarli doim jarima, ba'zan kartochka
+      const r = rand();
+      if (behind < 1 ? r < 0.8 : r < 0.4) {
+        const c = rand();
+        commitFoul(g, p, o, behind < 1 ? (c < 0.06 ? 2 : c < 0.6 ? 1 : 0) : c < 0.25 ? 1 : 0);
+      }
+      return;
+    }
     o.stunT = 0.55;
     o.kickCooldown = 0.6;
   }

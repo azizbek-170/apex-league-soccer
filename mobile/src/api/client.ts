@@ -31,7 +31,7 @@ function resolveApiUrl(): string {
   if (!__DEV__) return fromEnv;
   // Faqat uy tarmog'idagi (http://IP:port) manzil almashtiriladi; domen o'zgarmaydi.
   const port = fromEnv ? LAN_API.exec(fromEnv)?.[1] : '8010';
-  const host = Constants.expoConfig?.hostUri?.split(':')[0];
+  const host = Constants.expoConfig?.hostUri?.split(':')[0] ?? globalThis.location?.hostname; // web'da hostUri yo'q
   return port && host && /^\d+(\.\d+){3}$/.test(host) ? `http://${host}:${port}` : fromEnv;
 }
 
@@ -112,8 +112,9 @@ export const api = {
   release: (owned_id: number) => request<Profile>(`/squad/${owned_id}`, { method: 'DELETE' }),
   matchLineup: () => request<OwnedPlayer[]>('/matches/lineup'),
   opponent: (mode: MatchMode) => request<Opponent>(`/matches/opponent?mode=${mode}&seed=${Date.now() % 100000}`),
-  submitMatch: (goals_for: number, goals_against: number, mode: MatchMode) =>
-    post<MatchReward>('/matches', { goals_for, goals_against, mode }),
+  /** match_key: bitta o'yin uchun bitta kalit, qayta yuborilsa ham natija bir marta yoziladi. */
+  submitMatch: (goals_for: number, goals_against: number, mode: MatchMode, match_key: string) =>
+    post<MatchReward>('/matches', { goals_for, goals_against, mode, match_key }),
   league: () => request<League>('/league'),
   newSeason: () => post<League>('/league/new-season'),
   leagues: () => request<LeagueOption[]>('/leagues'),

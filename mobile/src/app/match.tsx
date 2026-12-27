@@ -5,12 +5,12 @@ import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { api } from '@/api/client';
-import type { MatchMode, MatchReward, Player } from '@/api/types';
+import { api, ApiError } from '@/api/client';
+import type { MatchMode, MatchReward } from '@/api/types';
 import { Button, ErrorView, Loading } from '@/components/ui';
 import { Celebration } from '@/game/Celebration';
 import { ControlPad, emptyPad, type PadState } from '@/game/ControlPad';
@@ -20,17 +20,12 @@ import Match3D, { type Match3DText, type Perf } from '@/game3d/Match3D';
 import { useAsync } from '@/hooks/useAsync';
 import { errorKey } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
+import { ask } from '@/lib/ask';
+import { clearMatch, loadMatch, newMatchKey, type SavedMatch, saveMatch } from '@/lib/savedMatch';
+import { loadSound, saveSound } from '@/lib/soundPref';
 import { C } from '@/theme/colors';
 
-type Teams = {
-  home: Player[];
-  homeFormation: string;
-  away: Player[];
-  awayFormation: string;
-  teamName: string;
-  opponentName: string;
-  mode: MatchMode;
-};
+type Teams = SavedMatch & { sound: boolean };
 
 export default function MatchScreen() {
   const { t } = useI18n();
@@ -39,8 +34,16 @@ export default function MatchScreen() {
   const [flat, setFlat] = useState(false); // WebGL yo'q telefonlar uchun eski 2D ko'rinish
   const teams = useAsync<Teams>(
     async () => {
+      const [saved, sound] = await Promise.all([loadMatch(mode), loadSound()]);
+      if (saved?.score) return { ...saved, sound };
       const [home, opp, me] = await Promise.all([api.matchLineup(), api.opponent(mode), api.me()]);
+      // uzilgan o'yin davom etadi; liga almashgan bo'lsa eski raqib bilan emas
+      if (saved?.state && (mode === 'quick' || saved.opponentName === opp.name)) return { ...saved, sound };
       return {
+        key: newMatchKey(),
+        state: null,
+        score: null,
+        sound,
         home,
         homeFormation: me.formation,
         away: opp.players,
@@ -62,6 +65,7 @@ export default function MatchScreen() {
         <Button title={t('backHome')} variant="ghost" onPress={() => router.back()} style={{ margin: 20 }} />
       </View>
     );
+  if (teams.data.score) return <View style={s.root}><ResultView score={teams.data.score} match={teams.data} /></View>;
   return flat ? <Match teams={teams.data} /> : <MatchWorld teams={teams.data} onFail={() => setFlat(true)} />;
 }
 
@@ -71,9 +75,29 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
   const inset = useSafeAreaInsets();
   const [ready, setReady] = useState(false);
   const [score, setScore] = useState<[number, number] | null>(null);
+  const [pauseSignal, setPauseSignal] = useState(0);
+  const over = useRef(false);
+  const finish = (a: number, b: number) => {
+    over.current = true;
+    setScore([a, b]);
+  };
+  const leave = () => {
+    clearMatch(teams.mode);
+    router.back();
+  };
+  // Android "orqaga" tugmasi o'yinni yopib yubormaydi: avval pauza ochiladi
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (over.current) return false;
+      setPauseSignal((n) => n + 1);
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
   const text = useMemo<Match3DText>(
     () => ({
-      kickoff: t('kickoff'), half: t('half'), corner: t('corner'), throwIn: t('throwIn'), goalKick: t('goalKick'), woodwork: t('woodwork'),
+      kickoff: t('kickoff'), half: t('half'), corner: t('corner'), throwIn: t('throwIn'), goalKick: t('goalKick'), freeKick: t('freeKick'), penalty: t('penalty'), offside: t('offside'),
+      yellowCard: t('yellowCard'), redCard: t('redCard'), resumed: t('resumed'), sound: t('sound'), on: t('on'), off: t('off'), woodwork: t('woodwork'),
       keeperSave: t('keeperSave'), goal: t('goal'), replay: t('replay'), hint: t('goalsHint'), pause: t('pause'), resume: t('resume'), quit: t('quit'),
       btnShoot: t('btnShoot'), btnPass: t('btnPass'), btnLob: t('btnLob'), btnTackle: t('btnTackle'), btnPress: t('btnPress'), btnSwitch: t('btnSwitch'),
     }),
@@ -83,7 +107,7 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
     <View style={s.root}>
       <StatusBar hidden />
       <Match3D
-        dom={{ scrollEnabled: false, style: { flex: 1, backgroundColor: '#070b18' } }}
+        dom={{ scrollEnabled: false, mediaPlaybackRequiresUserAction: false, style: { flex: 1, backgroundColor: '#070b18' } }}
         home={teams.home}
         homeFormation={teams.homeFormation}
         away={teams.away}
@@ -91,14 +115,26 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
         teamName={teams.teamName}
         opponentName={teams.opponentName}
         text={text}
+        saved={teams.state}
+        sound={teams.sound}
+        pauseSignal={pauseSignal}
+        onSave={async (state) => {
+          if (!over.current) saveMatch({ ...teams, state });
+        }}
+        onSound={async (on) => {
+          saveSound(on);
+        }}
         inset={{ left: inset.left, right: inset.right, top: inset.top }}
         onReady={async () => setReady(true)}
         onFail={async (reason) => {
           console.warn('[ALS 3D] WebGL ishga tushmadi, 2D ga qaytildi:', reason);
           onFail();
         }}
-        onFinish={async (a, b) => setScore([a, b])}
-        onQuit={async () => router.back()}
+        onFinish={async (a, b) => finish(a, b)}
+        onQuit={async () => {
+          if (teams.mode === 'league') ask(t('quit'), t('quitLeague'), t('quit'), t('cancel'), () => finish(0, 3), true);
+          else leave();
+        }}
         onBuzz={async (kind) => {
           if (kind === 'goal') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
           else if (kind === 'heavy') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
@@ -113,24 +149,28 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
           <Loading />
         </View>
       )}
-      {score && <ResultView score={score} mode={teams.mode} />}
+      {score && <ResultView score={score} match={teams} />}
     </View>
   );
 }
 
 /** O'yin tugadi: hisob serverga yuboriladi va mukofot ko'rsatiladi. */
-function ResultView({ score: [gf, ga], mode }: { score: [number, number]; mode: MatchMode }) {
+function ResultView({ score: [gf, ga], match }: { score: [number, number]; match: SavedMatch }) {
   const { t } = useI18n();
   const [result, setResult] = useState<MatchReward | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const submit = useCallback(async () => {
     setSubmitError(null);
     try {
-      setResult(await api.submitMatch(gf, ga, mode));
+      // server qabul qilguncha hisob telefonda turadi; kalit bir xil, shuning uchun ikki marta yozilmaydi
+      await saveMatch({ ...match, score: [gf, ga], state: null });
+      setResult(await api.submitMatch(gf, ga, match.mode, match.key));
+      clearMatch(match.mode);
     } catch (e) {
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) clearMatch(match.mode);
       setSubmitError(t(errorKey(e)));
     }
-  }, [gf, ga, mode, t]);
+  }, [gf, ga, match, t]);
   const sent = useRef(false);
   useEffect(() => {
     if (sent.current) return; // natija faqat bir marta yuboriladi
@@ -174,6 +214,11 @@ function Match({ teams }: { teams: Teams }) {
   const dtRef = useRef(1 / 60);
   const [, setFrame] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [quitScore, setQuitScore] = useState<[number, number] | null>(null);
+  const quit = () => {
+    if (teams.mode === 'league') ask(t('quit'), t('quitLeague'), t('quit'), t('cancel'), () => setQuitScore([0, 3]), true);
+    else router.back();
+  };
   const [goal, setGoal] = useState<{ kind: number; scorer: string; mine: boolean } | null>(null);
   const [toast, setToast] = useState<string | null>(t('kickoff'));
   const pausedRef = useRef(false);
@@ -329,12 +374,13 @@ function Match({ teams }: { teams: Teams }) {
         <View style={s.modal}>
           <Text style={s.modalTitle}>{t('pause')}</Text>
           <Button title={t('resume')} onPress={() => setPaused(false)} style={s.modalBtn} />
-          <Button title={t('quit')} variant="danger" onPress={() => router.back()} style={s.modalBtn} />
+          <Button title={t('quit')} variant="danger" onPress={quit} style={s.modalBtn} />
         </View>
       )}
 
+      {quitScore ? <ResultView score={quitScore} match={teams} /> : null}
       {g.finished && (
-        <ResultView score={[g.score[0], g.score[1]]} mode={teams.mode} />
+        <ResultView score={[g.score[0], g.score[1]]} match={teams} />
       )}
     </View>
   );
