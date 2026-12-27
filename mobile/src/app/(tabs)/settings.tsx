@@ -7,7 +7,7 @@ import { Button, Screen, styles as ui } from '@/components/ui';
 import { errorKey, useProfile } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
 import { LANGUAGES } from '@/i18n/translations';
-import { loadSound, saveSound } from '@/lib/soundPref';
+import { loadPrefs, type Prefs, savePrefs } from '@/lib/prefs';
 import { C } from '@/theme/colors';
 
 export default function Settings() {
@@ -26,9 +26,10 @@ export default function Settings() {
     setHealth('…');
     ping();
   };
-  const [sound, setSound] = useState(true);
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const put = (p: Partial<Prefs>) => savePrefs(p).then(setPrefs);
   useEffect(() => {
-    loadSound().then(setSound);
+    loadPrefs().then(setPrefs);
     ping();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -60,20 +61,14 @@ export default function Settings() {
         </View>
 
         <View style={s.section}>
-          <Text style={ui.h2}>{t('sound')}</Text>
-          <View style={s.langGrid}>
-            {[true, false].map((on) => (
-              <Pressable
-                key={String(on)}
-                onPress={() => {
-                  setSound(on);
-                  saveSound(on);
-                }}
-                style={[s.lang, sound === on && s.langOn]}>
-                <Text style={[s.langText, sound === on && { color: '#06121a' }]}>{t(on ? 'on' : 'off')}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <Choice title={t('sound')} value={prefs?.sound} options={[[true, t('on')], [false, t('off')]]} onPick={(sound) => put({ sound })} />
+          <Choice title={t('difficulty')} value={prefs?.level} options={[[0, t('easy')], [1, t('normal')], [2, t('hard')]]} onPick={(level) => put({ level })} />
+          <Choice
+            title={t('matchLength')}
+            value={prefs?.minutes}
+            options={[2, 3, 5, 8].map((n) => [n, t('minutesN', { n })] as [number, string])}
+            onPick={(minutes) => put({ minutes })}
+          />
         </View>
 
         <View style={s.section}>
@@ -100,6 +95,21 @@ export default function Settings() {
         <Text style={[ui.dim, { fontSize: 11 }]}>Apex League Soccer · v1.0.0</Text>
       </ScrollView>
     </Screen>
+  );
+}
+
+function Choice<T extends string | number | boolean>({ title, value, options, onPick }: { title: string; value?: T; options: [T, string][]; onPick: (v: T) => void }) {
+  return (
+    <>
+      <Text style={ui.h2}>{title}</Text>
+      <View style={s.langGrid}>
+        {options.map(([v, label]) => (
+          <Pressable key={String(v)} onPress={() => onPick(v)} style={[s.lang, value === v && s.langOn]}>
+            <Text style={[s.langText, value === v && { color: '#06121a' }]}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </>
   );
 }
 

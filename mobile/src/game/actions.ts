@@ -1,5 +1,6 @@
 // To'p bilan harakatlar: zarba, past pas, bo'sh joyga pas, oshirma pas, olib qo'yish.
 import {
+  GOAL_HEIGHT,
   airSpeed, airTime, clamp, depthOf, dist, fwd, type GameState, goalY, GOAL_HALF, H, type KickKind, liftFor, maxSpeed,
   offsideLine, other, predict, rand, rnd, type Sim, solveGround, type Team, W, yAt,
 } from './core';
@@ -74,7 +75,7 @@ export function shoot(g: GameState, p: Sim, power = 0.55, dir: Dir = null, heade
   const d0 = Math.hypot(W / 2 - b.x, dy);
   const pressure = nearestOppDist(g, p.team, p.x, p.y) < 1.6 ? 0.45 : 0;
   const spread = (1.25 - skill) * (0.55 + d0 * 0.055) + pressure + Math.max(0, power - 0.85) * 3;
-  const tx = W / 2 + aim * (GOAL_HALF - 0.45) + (rnd(-1, 1) + rnd(-1, 1)) * spread * 0.62;
+  const tx = W / 2 + aim * (GOAL_HALF - 0.45) + (rnd(-1, 1) + rnd(-1, 1)) * spread * 0.95;
   let tz = 0.2 + power * 1.75 + Math.max(0, power - 0.88) * 9 + rnd(-1, 1) * spread * 0.4;
   let speed = 16 + power * 12 + skill * 6;
   if (header) {
@@ -93,6 +94,9 @@ export function shoot(g: GameState, p: Sim, power = 0.55, dir: Dir = null, heade
   if (header) p.action = 'header';
   b.curve = curve;
   b.shot = true;
+  const st = g.stats[p.team];
+  st.shots++;
+  if (Math.abs(tx - W / 2) < GOAL_HALF && tz < GOAL_HEIGHT) st.onTarget++;
   predict(g);
 }
 

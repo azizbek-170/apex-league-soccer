@@ -2,7 +2,7 @@
 // Rejimlar bir-biriga bog'liq emas: tezroq bo'lishi uchun parallel ishga tushirish mumkin.
 // 1) mexanika testlari, 2) N ta AI-AI va N ta "bot foydalanuvchi" o'yini. Urug' (seed) qat'iy: natija takrorlanadi.
 import {
-  createGame, dist, type GameState, type Input, MATCH_SECONDS, setRandom, solveGround, step, W,
+  createGame, dist, type GameState, type Input, MATCH_SECONDS, setRandom, solveGround, step, substitute, W,
 } from '../src/game/engine';
 import { groundPass, lob, shoot } from '../src/game/actions';
 import { FORMATIONS, STAT_KEYS } from '../src/shared/rules';
@@ -201,6 +201,31 @@ function mechanics() {
   check('ofsayd chalinadi', g.events.some((e) => e.type === 'offside') && g.set?.team === 1);
 }
 
+{
+  const { g } = lab(34, 60);
+  const sub = { ...team(90, '4-3-3')[5], id: 555, name: 'Ali Zaxira' };
+  let n = 0;
+  for (let i = 0; i < 7; i++) if (substitute(g, 5, sub)) n++;
+  check("almashtirish: 5 tadan oshmaydi, yangi odam o'rniga kiradi", n === 5 && g.players[5].name === 'Zaxira' && g.players[5].rating === 90);
+}
+{
+  const speeds = [false, true].map((sprint) => {
+    seed(12);
+    const { g, me } = lab(34, 90);
+    run(g, 1.5, () => ({ jx: 0, jy: -1, run: sprint }));
+    return Math.hypot(me.vx, me.vy);
+  });
+  check('sprint tezroq', speeds[1] > speeds[0] * 1.08, speeds.map((v) => v.toFixed(1)).join(' < '));
+}
+{
+  // 5 daqiqalik o'yin haqiqatan 5 daqiqa davom etadi, natija saqlab-tiklansa ham o'yin davom etadi
+  seed(13);
+  let g = createGame(team(70, '4-3-3'), '4-3-3', team(70, '4-4-2'), '4-4-2', true, { minutes: 5 });
+  run(g, 60);
+  g = JSON.parse(JSON.stringify(g));
+  const t = run(g, 900, idle, () => g.finished) + 60;
+  check("o'yin uzunligi va saqlab-tiklash", g.finished && t > 300 && t < 480, `${t.toFixed(0)} s`);
+}
 }
 
 // ------------------------------------------------ to'liq o'yinlar

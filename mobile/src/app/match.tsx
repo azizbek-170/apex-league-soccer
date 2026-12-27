@@ -16,16 +16,20 @@ import { Celebration } from '@/game/Celebration';
 import { ControlPad, emptyPad, type PadState } from '@/game/ControlPad';
 import { attackingButtons, createGame, type GameState, H, type Input, minuteOf, step } from '@/game/engine';
 import { camBounds, makeCam, MiniMap, project, StadiumBackground, StadiumEntities } from '@/game/Stadium';
-import Match3D, { type Match3DText, type Perf } from '@/game3d/Match3D';
+import Match3D, { type Match3DText, type Perf, type Summary } from '@/game3d/Match3D';
 import { useAsync } from '@/hooks/useAsync';
 import { errorKey } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ask } from '@/lib/ask';
 import { clearMatch, loadMatch, newMatchKey, type SavedMatch, saveMatch } from '@/lib/savedMatch';
-import { loadSound, saveSound } from '@/lib/soundPref';
+import { loadPrefs, type Prefs, savePrefs } from '@/lib/prefs';
 import { C } from '@/theme/colors';
 
-type Teams = SavedMatch & { sound: boolean };
+type Teams = SavedMatch & { prefs: Prefs };
+
+const SKY = ['day', 'night', 'evening', 'day', 'rain', 'night'] as const;
+/** Ob-havo o'yin kalitidan kelib chiqadi: davom ettirilgan o'yinda ham o'zgarmaydi. */
+const skyOf = (key: string) => SKY[[...key].reduce((s, c) => s + c.charCodeAt(0), 0) % SKY.length];
 
 export default function MatchScreen() {
   const { t } = useI18n();
@@ -34,16 +38,17 @@ export default function MatchScreen() {
   const [flat, setFlat] = useState(false); // WebGL yo'q telefonlar uchun eski 2D ko'rinish
   const teams = useAsync<Teams>(
     async () => {
-      const [saved, sound] = await Promise.all([loadMatch(mode), loadSound()]);
-      if (saved?.score) return { ...saved, sound };
-      const [home, opp, me] = await Promise.all([api.matchLineup(), api.opponent(mode), api.me()]);
+      const [saved, prefs] = await Promise.all([loadMatch(mode), loadPrefs()]);
+      if (saved?.score) return { ...saved, prefs };
+      const [home, opp, me, lineup] = await Promise.all([api.matchLineup(), api.opponent(mode), api.me(), api.lineup()]);
       // uzilgan o'yin davom etadi; liga almashgan bo'lsa eski raqib bilan emas
-      if (saved?.state && (mode === 'quick' || saved.opponentName === opp.name)) return { ...saved, sound };
+      if (saved?.state && (mode === 'quick' || saved.opponentName === opp.name)) return { ...saved, bench: saved.bench ?? [], prefs };
       return {
         key: newMatchKey(),
         state: null,
         score: null,
-        sound,
+        prefs,
+        bench: lineup.bench,
         home,
         homeFormation: me.formation,
         away: opp.players,
@@ -77,7 +82,9 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
   const [score, setScore] = useState<[number, number] | null>(null);
   const [pauseSignal, setPauseSignal] = useState(0);
   const over = useRef(false);
-  const finish = (a: number, b: number) => {
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const finish = (a: number, b: number, sum?: Summary) => {
+    setSummary(sum ?? null);
     over.current = true;
     setScore([a, b]);
   };
@@ -99,7 +106,10 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
       kickoff: t('kickoff'), half: t('half'), corner: t('corner'), throwIn: t('throwIn'), goalKick: t('goalKick'), freeKick: t('freeKick'), penalty: t('penalty'), offside: t('offside'),
       yellowCard: t('yellowCard'), redCard: t('redCard'), resumed: t('resumed'), sound: t('sound'), on: t('on'), off: t('off'), woodwork: t('woodwork'),
       keeperSave: t('keeperSave'), goal: t('goal'), replay: t('replay'), hint: t('goalsHint'), pause: t('pause'), resume: t('resume'), quit: t('quit'),
-      btnShoot: t('btnShoot'), btnPass: t('btnPass'), btnLob: t('btnLob'), btnTackle: t('btnTackle'), btnPress: t('btnPress'), btnSwitch: t('btnSwitch'),
+      btnShoot: t('btnShoot'), btnPass: t('btnPass'), btnLob: t('btnLob'), btnTackle: t('btnTackle'), btnPress: t('btnPress'), btnSwitch: t('btnSwitch'), btnSkill: t('btnSkill'),
+      shotsN: t('shotsN'), onTarget: t('onTarget'), possessionN: t('possessionN'), cornersN: t('cornersN'), foulsN: t('foulsN'), offsidesN: t('offsidesN'),
+      subs: t('subs'), subsLeft: t('subsLeft'), help: t('help'), helpRun: t('helpRun'), helpAttack: t('helpAttack'), helpDefend: t('helpDefend'),
+      helpSkill: t('helpSkill'), gotIt: t('gotIt'),
     }),
     [t],
   );
@@ -116,13 +126,21 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
         opponentName={teams.opponentName}
         text={text}
         saved={teams.state}
-        sound={teams.sound}
+        sound={teams.prefs.sound}
+        bench={teams.bench}
+        minutes={teams.prefs.minutes}
+        level={teams.prefs.level}
+        sky={skyOf(teams.key)}
+        help={!teams.prefs.helpSeen}
+        onHelpSeen={async () => {
+          savePrefs({ helpSeen: true });
+        }}
         pauseSignal={pauseSignal}
         onSave={async (state) => {
           if (!over.current) saveMatch({ ...teams, state });
         }}
         onSound={async (on) => {
-          saveSound(on);
+          savePrefs({ sound: on });
         }}
         inset={{ left: inset.left, right: inset.right, top: inset.top }}
         onReady={async () => setReady(true)}
@@ -130,7 +148,7 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
           console.warn('[ALS 3D] WebGL ishga tushmadi, 2D ga qaytildi:', reason);
           onFail();
         }}
-        onFinish={async (a, b) => finish(a, b)}
+        onFinish={async (a, b, sum) => finish(a, b, sum)}
         onQuit={async () => {
           if (teams.mode === 'league') ask(t('quit'), t('quitLeague'), t('quit'), t('cancel'), () => finish(0, 3), true);
           else leave();
@@ -149,13 +167,13 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
           <Loading />
         </View>
       )}
-      {score && <ResultView score={score} match={teams} />}
+      {score && <ResultView score={score} match={teams} summary={summary} />}
     </View>
   );
 }
 
 /** O'yin tugadi: hisob serverga yuboriladi va mukofot ko'rsatiladi. */
-function ResultView({ score: [gf, ga], match }: { score: [number, number]; match: SavedMatch }) {
+function ResultView({ score: [gf, ga], match, summary }: { score: [number, number]; match: SavedMatch; summary?: Summary | null }) {
   const { t } = useI18n();
   const [result, setResult] = useState<MatchReward | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -177,9 +195,40 @@ function ResultView({ score: [gf, ga], match }: { score: [number, number]; match
     sent.current = true;
     submit();
   }, [submit]);
+  const goals = (team: 0 | 1) => summary?.log.filter((e) => e.team === team).map((e) => `${e.kind === 'goal' ? '⚽' : e.kind === 'red' ? '🟥' : '🟨'} ${e.name} ${e.min}'`) ?? [];
+  const st = summary?.stats;
+  const pos = st ? Math.round((100 * st[0].ball) / (st[0].ball + st[1].ball || 1)) : 0;
+  const rows: [string, string | number, string | number][] = st
+    ? [
+        [t('shotsN'), st[0].shots, st[1].shots], [t('onTarget'), st[0].onTarget, st[1].onTarget], [t('possessionN'), `${pos}%`, `${100 - pos}%`],
+        [t('cornersN'), st[0].corners, st[1].corners], [t('foulsN'), st[0].fouls, st[1].fouls], [t('offsidesN'), st[0].offsides, st[1].offsides],
+      ]
+    : [];
+  const list = (team: 0 | 1) => (
+    <View style={s.scorers}>
+      <Text style={s.side} numberOfLines={1}>{team ? match.opponentName : match.teamName}</Text>
+      {goals(team).slice(0, 7).map((x, i) => <Text key={i} style={s.scorer} numberOfLines={1}>{x}</Text>)}
+    </View>
+  );
   return (
     <View style={s.modal}>
-      <Text style={s.modalTitle}>{t('fullTime')}</Text>
+      {st ? (
+        <View style={s.report}>
+          {list(0)}
+          <View style={{ flex: 1.3, gap: 2 }}>
+            {rows.map(([k, a, b]) => (
+              <View key={k} style={s.statRow}>
+                <Text style={s.statNum}>{a}</Text>
+                <Text style={s.statName} numberOfLines={1}>{k}</Text>
+                <Text style={s.statNum}>{b}</Text>
+              </View>
+            ))}
+          </View>
+          {list(1)}
+        </View>
+      ) : (
+        <Text style={s.modalTitle}>{t('fullTime')}</Text>
+      )}
       <Text style={s.final}>
         {gf} : {ga}
       </Text>
@@ -436,7 +485,14 @@ const s = StyleSheet.create({
   },
   modalTitle: { color: C.text, fontSize: 26, fontWeight: '900' },
   modalBtn: { minWidth: 260 },
-  final: { color: C.text, fontSize: 44, fontWeight: '900' },
+  report: { flexDirection: 'row', gap: 16, alignSelf: 'stretch', paddingHorizontal: 24 },
+  scorers: { flex: 1, gap: 2 },
+  side: { color: C.text, fontWeight: '900', fontSize: 14 },
+  scorer: { color: C.textDim, fontSize: 12 },
+  statRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  statNum: { color: C.text, fontWeight: '900', fontSize: 13, width: 44, textAlign: 'center' },
+  statName: { color: C.textDim, fontSize: 13, flex: 1, textAlign: 'center' },
+  final: { color: C.text, fontSize: 38, fontWeight: '900' },
   outcome: { fontSize: 22, fontWeight: '900' },
   reward: { color: C.gold, fontSize: 16, fontWeight: '800' },
   points: { color: C.accent, fontSize: 15, fontWeight: '800' },

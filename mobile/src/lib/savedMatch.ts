@@ -8,6 +8,7 @@ export type SavedMatch = {
   mode: MatchMode;
   home: Player[];
   homeFormation: string;
+  bench: Player[];
   away: Player[];
   awayFormation: string;
   teamName: string;

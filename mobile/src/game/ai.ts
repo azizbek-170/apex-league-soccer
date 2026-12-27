@@ -27,8 +27,8 @@ function planTeam(g: GameState, team: Team, held: Record<Button, boolean>) {
   const atk = possession(g) === team;
   const f = fwd(team);
   const ballD = depthOf(team, b.y);
-  const line = atk ? clamp(ballD - 0.3, 0.16, 0.56) : clamp(ballD - 0.24, 0.09, 0.42);
-  const len = atk ? 0.46 : 0.35;
+  const line = atk ? clamp(ballD - 0.26, 0.18, 0.6) : clamp(ballD - 0.27, 0.09, 0.4);
+  const len = atk ? 0.5 : 0.35;
   const wide = atk ? 1 : 0.7;
   const cx = W / 2 + (b.x - W / 2) * (atk ? 0.15 : 0.36);
   const onside = onsideDepth(g, team);
@@ -40,7 +40,7 @@ function planTeam(g: GameState, team: Team, held: Record<Button, boolean>) {
   for (const p of mine) {
     p.tx = clamp(cx + (p.slotX - 0.5) * W * wide, 2, W - 2);
     let depth = line + p.slotD * len;
-    if (atk && p.runT <= 0 && p.slotD > 0.55 && owner?.team === team && !owner.isGK && ballD > 0.35 && rand() < 0.06) {
+    if (atk && p.runT <= 0 && p.slotD > 0.55 && owner?.team === team && !owner.isGK && ballD > 0.3 && rand() < 0.16) {
       p.runT = rnd(1.2, 2.2);
     }
     if (atk && p.runT > 0) {
@@ -127,7 +127,7 @@ function planTeam(g: GameState, team: Team, held: Record<Button, boolean>) {
       }
       if (!mark) continue;
       taken.add(mark.idx);
-      const danger = depthOf(team, mark.y) < 0.35 ? 0.8 : 0.5;
+      const danger = depthOf(team, mark.y) < 0.35 ? 0.62 : 0.35;
       const gd = dist(mark.x, mark.y, W / 2, gy) || 1;
       p.tx = lerp(p.tx, mark.x + ((W / 2 - mark.x) / gd) * 1.5, danger);
       p.ty = lerp(p.ty, mark.y + ((gy - mark.y) / gd) * 1.5, danger);
@@ -231,16 +231,16 @@ function decide(g: GameState, p: Sim) {
 
   // zarba
   const angle = Math.abs(Math.atan2(W / 2 + GOAL_HALF - p.x, Math.abs(gy - p.y)) - Math.atan2(W / 2 - GOAL_HALF - p.x, Math.abs(gy - p.y)));
-  if (dGoal < 29 && p.holdT > 0.12) {
+  if (dGoal < 31 && p.holdT > 0.08) {
     let blocked = 0;
     for (const o of g.players) {
       if (o.team === p.team || o.isGK) continue;
       const t = ((o.x - p.x) * (gx - p.x) + (o.y - p.y) * (gy - p.y)) / (dGoal * dGoal);
       if (t > 0.03 && t < 0.8 && dist(o.x, o.y, p.x + (gx - p.x) * t, p.y + (gy - p.y) * t) < 0.9) blocked++;
     }
-    const chance = clamp(angle * 1.8 - 0.24 - blocked * 0.14, 0, 1) + (dGoal < 11 ? 0.35 : 0);
-    // foydalanuvchiga qarshi raqib biroz kamroq zarba beradi
-    const eager = p.team === 1 && !g.auto ? 0.5 : 0.65;
+    const chance = clamp(angle * 2.4 - 0.2 - blocked * 0.1, 0, 1) + (dGoal < 11 ? 0.35 : 0) + (dGoal < 24 && !blocked ? 0.1 : 0);
+    // raqibning zarbaga ishtiyoqi qiyinlik darajasiga bog'liq
+    const eager = p.team === 1 && !g.auto ? [0.18, 0.32, 0.52][g.level] : 0.65;
     if (rand() < chance * eager) return shoot(g, p, clamp(0.3 + dGoal / 55 + rnd(-0.12, 0.16), 0.2, 0.92));
   }
 
@@ -250,16 +250,16 @@ function decide(g: GameState, p: Sim) {
 
   if (settled || near < 1.8) {
     const through = depth > 0.45 ? choosePass(g, p, 'through', null) : null;
-    if (through && through.mate.runT > 0 && through.risk < 0.3 && rand() < 0.35 * iq) return void groundPass(g, p, 'through', null, through);
+    if (through && through.mate.runT > 0 && through.risk < 0.34 && rand() < 0.6 * iq) return void groundPass(g, p, 'through', null, through);
     // qanotdan uzatma
     if (depth > 0.8 && Math.abs(p.x - W / 2) > 14) {
       const cross = choosePass(g, p, 'lob', null);
       if (cross && depthOf(p.team, cross.y) > 0.8 && rand() < 0.35) return void lob(g, p, null, cross);
     }
-    if (pass && pass.risk < (near < 1.8 ? 0.5 : 0.3)) {
+    if (pass && pass.risk < (near < 1.8 ? 0.42 : 0.24)) {
       const gainM = (pass.y - p.y) * f;
       // bosim bo'lmasa faqat foydali (oldinga) pas; aks holda to'p bilan oldinga yuradi
-      const need = near < 2.2 ? 0.45 : near < 4 ? 0.12 + clamp(gainM / 60, -0.08, 0.2) : clamp(gainM / 110, 0.01, 0.16);
+      const need = near < 2.2 ? 0.45 : near < 4 ? 0.12 + clamp(gainM / 60, -0.08, 0.2) : clamp(gainM / 70, 0.01, 0.3);
       if (rand() < need) return void groundPass(g, p, 'pass', null, pass);
     }
     if (near < 1.6 && depth < 0.5 && rand() < 0.1) {
@@ -394,7 +394,7 @@ export function runAI(g: GameState, dt: number, held: Record<Button, boolean>) {
     }
     if (think && g.phase === 'play' && b.owner != null && g.players[b.owner].team !== p.team) {
       const db = dist(p.x, p.y, b.x, b.y);
-      const eager = p.team === 1 ? 0.17 : 0.15;
+      const eager = p.team === 1 ? (g.auto ? 0.1 : [0.06, 0.1, 0.15][g.level]) : 0.1;
       if (db < 1.3 && rand() < eager) standTackle(g, p);
       else if (db < 2.6 && db > 1.4 && p.tackleCd <= 0 && maxSpeed(p, g.time) < Math.hypot(b.vx, b.vy) + 0.5 && rand() < 0.02) slide(g, p);
     }

@@ -20,7 +20,7 @@ const REST: [parent: number, x: number, y: number, z: number][] = [
 ];
 export const BONES = REST.length;
 /** 0 = qisqa, 1 = juda qisqa, 2 = jingalak */
-const HAIR_SCALE = [1, 0.95, 1.18];
+export const HAIR_SCALE = [1, 0.95, 1.18];
 
 export function makeSkeleton(hair: number) {
   const bones = REST.map(() => new THREE.Bone());
@@ -151,7 +151,7 @@ export function makeBody() {
     14, A.torso,
   );
   // bo'yin va bosh
-  b.tube([{ y: 1.46, rx: 0.052, rz: 0.054, b: chest }, { y: 1.58, rx: 0.048, rz: 0.054, z: 0.004, b: head }], 8, A.skin);
+  b.tube([{ y: 1.43, rx: 0.12, rz: 0.085, b: chest }, { y: 1.488, rx: 0.066, rz: 0.066, b: chest }, { y: 1.5, rx: 0.053, rz: 0.056, b: chest }, { y: 1.58, rx: 0.048, rz: 0.054, z: 0.004, b: head }], 8, A.skin);
   b.tube(
     [
       { y: 1.532, rx: 0.02, rz: 0.03, z: 0.03, b: head },
@@ -213,8 +213,9 @@ export function makeBody() {
         { y: 1.2, rx: 0.062, rz: 0.066, x: ax, b: arm },
         { y: 1.3, rx: 0.062, rz: 0.067, x: ax * 0.99, b: arm },
         { y: 1.38, rx: 0.064, rz: 0.069, x: ax * 0.95, b: arm, b2: chest, w2: 0.15 },
-        { y: 1.44, rx: 0.052, rz: 0.058, x: ax * 0.86, b: arm, b2: chest, w2: 0.4 },
-        { y: 1.468, rx: 0.02, rz: 0.03, x: ax * 0.74, b: chest },
+        { y: 1.435, rx: 0.058, rz: 0.064, x: ax * 0.84, b: arm, b2: chest, w2: 0.5 },
+        { y: 1.462, rx: 0.045, rz: 0.055, x: ax * 0.68, b: chest },
+        { y: 1.475, rx: 0.02, rz: 0.03, x: ax * 0.5, b: chest },
       ],
       10, A.sleeve,
     );
@@ -270,40 +271,38 @@ export function makeBody() {
 
 export type Kit = { shirt: string; trim: string; shorts: string; socks: string; number: string; pattern: 'plain' | 'halves' | 'hoops' };
 
-export const KITS: Record<'home' | 'away' | 'gkHome' | 'gkAway', Kit> = {
-  home: { shirt: '#1f5fe0', trim: '#ffffff', shorts: '#ffffff', socks: '#1f5fe0', number: '#ffffff', pattern: 'halves' },
-  away: { shirt: '#f2612b', trim: '#1b2340', shorts: '#1b2340', socks: '#f2612b', number: '#ffffff', pattern: 'hoops' },
-  gkHome: { shirt: '#d9e021', trim: '#202020', shorts: '#202020', socks: '#d9e021', number: '#202020', pattern: 'plain' },
-  gkAway: { shirt: '#c23bd1', trim: '#ffffff', shorts: '#3a1140', socks: '#c23bd1', number: '#ffffff', pattern: 'plain' },
-};
-
 const SKINS = ['#f1c7a3', '#e0ab82', '#c68a5e', '#94603b', '#6b4328'];
 const HAIRS = ['#1b130e', '#2c1c12', '#4a2f1a', '#8a6234', '#14100e'];
 const SHOES = ['#f4f4f4', '#ff3d6e', '#29e0c9', '#ffd23d', '#20242e'];
 
-/** Ko'rinish faqat raqam va tartibga bog'liq (haqiqiy odamga o'xshatilmaydi). */
-export function lookFor(seed: number) {
+/** Ko'rinish ismga bog'langan: bir futbolchi har o'yinda bir xil (haqiqiy odamga o'xshatilmaydi). */
+export function lookFor(name: string) {
+  let seed = 7;
+  for (const ch of name) seed = (seed * 31 + ch.charCodeAt(0)) % 99991;
   const r = (n: number, k: number) => Math.floor(Math.abs(Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453) % 1 * n);
   return { skin: SKINS[r(5, 1)], hair: HAIRS[r(5, 2)], shoe: SHOES[r(5, 3)], style: r(3, 4), beard: r(3, 5) === 0 };
 }
+export type Item = { kit: Kit; number: number; name: string; look: ReturnType<typeof lookFor> };
 
 const shade = (hex: string, k: number) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
 
 const COLS = 6;
 const ROWS = 4;
 
+export function paintCell(c: CanvasRenderingContext2D, i: number, it: Item) {
+  c.save();
+  c.translate((i % COLS) * TEX, Math.floor(i / COLS) * TEX);
+  paint(c, it.kit, it.number, it.name, it.look);
+  c.restore();
+}
+
 /** Hamma futbolchilarning rasmi bitta katta teksturada. */
-export function makeAtlas(items: { kit: Kit; number: number; name: string; look: ReturnType<typeof lookFor> }[]) {
+export function makeAtlas(items: Item[]) {
   const cv = document.createElement('canvas');
   cv.width = TEX * COLS;
   cv.height = TEX * ROWS;
   const c = cv.getContext('2d')!;
-  items.forEach((it, i) => {
-    c.save();
-    c.translate((i % COLS) * TEX, Math.floor(i / COLS) * TEX);
-    paint(c, it.kit, it.number, it.name, it.look);
-    c.restore();
-  });
+  items.forEach((it, i) => paintCell(c, i, it));
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 2;
@@ -375,6 +374,7 @@ function paint(c: CanvasRenderingContext2D, kit: Kit, number: number, name: stri
   c.fillStyle = kit.number;
   c.strokeStyle = '#0006';
   c.lineWidth = 3;
+  if (number > 0) {
   // orqada familiya va raqam (u = .25), oldinda kichik raqam (u = .75)
   const last = name.split(' ').pop()!.toUpperCase().slice(0, 11);
   c.font = 'bold 13px sans-serif';
@@ -385,6 +385,7 @@ function paint(c: CanvasRenderingContext2D, kit: Kit, number: number, name: stri
   c.fillText(String(number), 64, 84, 60);
   c.font = 'bold 20px sans-serif';
   c.fillText(String(number), 192, 62, 30);
+  }
   // shorti: yon chiziq
   fill(A.shorts, kit.shorts);
   c.fillStyle = kit.trim === kit.shorts ? kit.shirt : kit.trim;
@@ -409,12 +410,17 @@ function paint(c: CanvasRenderingContext2D, kit: Kit, number: number, name: stri
     c.fillStyle = look.skin;
     c.fillRect(90, hy + 46, 12, 4);
   }
-  c.fillStyle = '#ffffff';
-  c.fillRect(84, hy + 27, 7, 4);
-  c.fillRect(101, hy + 27, 7, 4);
-  c.fillStyle = '#1a120d';
-  c.fillRect(86, hy + 27, 4, 4);
-  c.fillRect(102, hy + 27, 4, 4);
+  const oval = (x: number, y: number, rx: number, ry: number, col: string) => {
+    c.fillStyle = col;
+    c.beginPath();
+    c.ellipse(x, y, rx, ry, 0, 0, 7);
+    c.fill();
+  };
+  for (const x of [87.5, 104.5]) {
+    oval(x, hy + 28.6, 4.6, 3.1, shade(look.skin, 0.7)); // qovoq soyasi
+    oval(x, hy + 29, 3.9, 2.2, '#f4f4f2');
+    oval(x, hy + 29, 1.9, 2.1, '#2a1a10');
+  }
   c.fillStyle = look.hair;
   c.fillRect(81, hy + 21, 11, 3);
   c.fillRect(100, hy + 21, 11, 3);

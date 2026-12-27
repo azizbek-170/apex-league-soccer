@@ -6,8 +6,8 @@ import { FORMATIONS } from '@/shared/rules';
 import { choosePass, clear, type Dir, gain, groundPass, keeperOf, kick, knock, lob, shoot, slide, slideContact, standTackle, throwIn } from './actions';
 import { aiSetPiece, possession, runAI } from './ai';
 import {
-  type Button, clamp, depthOf, dist, drive, face, fwd, type GameState, goalY, GOAL_HALF, GOAL_HEIGHT, H, intercept, keeperSkill, type KickKind,
-  MATCH_SECONDS, maxSpeed, moveBall, newBall, other, predict, rand, rnd, runTo, type SetPieceKind, type Sim, type Team, W,
+  type Button, clamp, depthOf, dist, drive, face, fwd, type GameState, goalY, GOAL_HALF, GOAL_HEIGHT, H, intercept, keeperSkill, type KickKind, type Level,
+  MATCH_SECONDS, maxSpeed, moveBall, newBall, other, predict, rand, rnd, runTo, type SetPieceKind, type Sim, type Team, type TeamStats, W,
 } from './core';
 
 export * from './core';
@@ -55,8 +55,13 @@ function makeSim(p: Player, team: Team, idx: number, slot: Slot, range: [number,
   };
 }
 
+/** minutes: o'yinning haqiqiy davomiyligi, level: raqib darajasi. */
+export type MatchOptions = { minutes?: number; level?: Level };
+
+const noStats = (): TeamStats => ({ shots: 0, onTarget: 0, corners: 0, fouls: 0, offsides: 0, ball: 0 });
+
 /** home/away: formatsiya slotlari tartibida 11 futbolchi (GK birinchi). auto: ikkala jamoani ham AI boshqaradi. */
-export function createGame(home: Player[], homeFormation: string, away: Player[], awayFormation: string, auto = false): GameState {
+export function createGame(home: Player[], homeFormation: string, away: Player[], awayFormation: string, auto = false, opt: MatchOptions = {}): GameState {
   const players: Sim[] = [];
   const add = (list: Player[], formation: string, team: Team) => {
     const shape = FORMATIONS[formation] ?? FORMATIONS['4-3-3'];
@@ -68,6 +73,8 @@ export function createGame(home: Player[], homeFormation: string, away: Player[]
   add(home, homeFormation, 0);
   add(away, awayFormation, 1);
   const g: GameState = {
+    pace: MATCH_SECONDS / 60 / (opt.minutes ?? MATCH_SECONDS / 60), level: opt.level ?? 1, stats: [noStats(), noStats()], log: [],
+    energy: 1, burst: 0, skillCd: 0, subs: 0, used: [], celeb: 0,
     players, ball: newBall(), score: [0, 0], time: 0, clock: 0, controlled: -1, auto,
     phase: 'play', phaseT: 0, set: null, nextKick: 0, scorer: null, pausedFor: 1.2, half: 1, finished: false,
     events: [], aiTimer: 0, switchLock: 0, receiver: null, charge: null, buffer: null, offside: [], foul: null,
@@ -121,7 +128,7 @@ function nearestMine(g: GameState, except: number) {
  * To'p bizda: A ushlab kuch yig'ish va qo'yib yuborib zarba; B qisqa = oyoqqa pas, ushlansa = bo'sh joyga pas; C = oshirma pas.
  * To'p raqibda: A = sirpanib olish, B ushlansa = pressing, C = futbolchini almashtirish.
  */
-export type Input = { jx: number; jy: number; a?: boolean; b?: boolean; c?: boolean };
+export type Input = { jx: number; jy: number; a?: boolean; b?: boolean; c?: boolean; d?: boolean; run?: boolean };
 
 /** Tugma yozuvlari uchun: hozir hujum tugmalari ishlaydimi. */
 export function attackingButtons(g: GameState) {
@@ -129,6 +136,36 @@ export function attackingButtons(g: GameState) {
   const o = g.ball.owner;
   return o != null ? g.players[o].team === 0 : g.receiver != null && g.receiver === g.controlled;
 }
+
+/** Fint: yaqindagi himoyachi aldanib qolsa, bir lahza to'xtaydi, biz esa tezlanamiz. */
+function trick(g: GameState, me: Sim) {
+  g.skillCd = 1.6;
+  me.action = 'tackle'; // to'pni oyoq bilan aylantirish harakati
+  me.actionT = 0.25;
+  let ok = true;
+  for (const o of g.players) {
+    if (o.team === me.team || o.isGK || o.off || dist(o.x, o.y, me.x, me.y) > 2.8) continue;
+    if (rand() < clamp(0.62 + (me.stats.control - o.stats.tackling) / 130, 0.25, 0.9)) {
+      o.stunT = Math.max(o.stunT, 0.6);
+      o.tackleCd = Math.max(o.tackleCd, 0.8);
+    } else ok = false;
+  }
+  if (ok) g.burst = 0.7;
+}
+
+/** Futbolchi almashtirish: o'rni va vazifasi o'sha, odam yangi. */
+export function substitute(g: GameState, idx: number, p: Player) {
+  const s = g.players[idx];
+  if (s.off || g.subs >= MAX_SUBS) return false;
+  const used = new Set(g.players.filter((q) => q.team === s.team).map((q) => q.number));
+  let number = 12;
+  while (used.has(number)) number++;
+  Object.assign(s, { name: p.name.split(' ').slice(-1)[0], position: p.position, rating: p.rating, stats: p.stats, number, yellow: 0 });
+  g.subs++;
+  g.used.push(p.id);
+  return true;
+}
+export const MAX_SUBS = 5;
 
 function control(g: GameState, dt: number, input: Input) {
   const b = g.ball;
@@ -185,6 +222,12 @@ function control(g: GameState, dt: number, input: Input) {
   if (me.stunT <= 0 && me.slideT <= 0 && me.diveT <= 0) {
     const ms = maxSpeed(me, g.time);
     const press = held.b && !own && !incoming && !mineBall;
+    const sprint = !!input.run && jm > 0.9 && g.energy > 0.02;
+    g.energy = clamp(g.energy + dt * (sprint ? -0.2 : 0.1), 0, 1);
+    g.burst = Math.max(0, g.burst - dt);
+    g.skillCd = Math.max(0, g.skillCd - dt);
+    if (input.d && own && !me.isGK && g.skillCd === 0) trick(g, me);
+    const boost = g.burst > 0 && own ? 1.24 : sprint ? 1.13 : 1;
     if (incoming) {
       // pasni kutib olish: to'pga o'zi yuradi, joystick yo'nalishni to'g'rilaydi
       const q = intercept(g, me);
@@ -195,7 +238,7 @@ function control(g: GameState, dt: number, input: Input) {
       const mix = dir ? 0.3 : 0;
       drive(me, (sx * (1 - mix) + (dir?.x ?? 0) * mix) * ms, (sy * (1 - mix) + (dir?.y ?? 0) * mix) * ms, dt, 1.25);
     } else if (dir) {
-      const v = ms * (own ? 0.93 : 1.02) * clamp(jm * 1.1, 0.35, 1);
+      const v = ms * (own ? 0.93 : 1.02) * clamp(jm * 1.1, 0.35, 1) * boost;
       drive(me, dir.x * v, dir.y * v, dt, 1.35);
     } else if (press) {
       runTo(me, b.x + b.vx * 0.18, b.y + b.vy * 0.18, dt, g.time, 1, false);
@@ -231,6 +274,7 @@ function beginSet(g: GameState, kind: SetPieceKind, team: Team, x: number, y: nu
   g.foul = null;
   g.phase = 'set';
   g.phaseT = 0;
+  if (kind === 'corner') g.stats[team].corners++;
   g.set = { kind, team, taker: taker.idx, x, y, ready: false, readyT: 0 };
   for (const p of g.players) if (!p.off) p.runT = p.slideT = p.stunT = 0;
   if (team === 0 && !g.auto) g.controlled = taker.idx;
@@ -328,8 +372,10 @@ function whistleFoul(g: GameState) {
   const gy = goalY(team);
   const inBox = Math.abs(f.y - gy) < 16.5 && Math.abs(f.x - W / 2) < 20.15;
   g.events.push({ type: 'foul', team: by.team });
+  g.stats[by.team].fouls++;
   let red = f.card === 2;
   if (f.card === 1 && ++by.yellow >= 2) red = true;
+  if (f.card) g.log.push({ min: minuteOf(g), team: by.team, name: by.name, kind: red ? 'red' : 'yellow' });
   if (red) {
     by.off = true;
     by.x = by.tx = by.homeX = -400;
@@ -361,6 +407,10 @@ function keepAway(g: GameState) {
 function scoreGoal(g: GameState, team: Team) {
   const b = g.ball;
   g.score[team] += 1;
+  if (!b.shot) {
+    g.stats[team].shots++;
+    g.stats[team].onTarget++;
+  }
   let who = b.lastKicker != null ? g.players[b.lastKicker] : null;
   if (!who || who.team !== team) {
     who = g.players.filter((p) => p.team === team && !p.isGK && !p.off).reduce((a, c) => (dist(a.x, a.y, b.x, b.y) <= dist(c.x, c.y, b.x, b.y) ? a : c));
@@ -378,7 +428,9 @@ function scoreGoal(g: GameState, team: Team) {
   g.nextKick = other(team);
   g.receiver = null;
   g.charge = g.buffer = null;
-  g.events.push({ type: 'goal', team, scorer: who.name, celebration: Math.floor(Math.random() * CELEBRATION_COUNT) });
+  g.log.push({ min: minuteOf(g), team, name: who.name, kind: 'goal' });
+  g.celeb = Math.floor(Math.random() * CELEBRATION_COUNT);
+  g.events.push({ type: 'goal', team, scorer: who.name, celebration: g.celeb });
 }
 
 /** Gol bo'ldi: to'p to'rda, muallif burchak bayrog'iga yuguradi, sheriklar quvib boradi. */
@@ -506,21 +558,21 @@ function keeperContact(g: GameState, p: Sim) {
     if (off > reach || b.z > (p.diveT > 0 ? 2.15 : 2.5)) return false;
     b.gkTried = true;
     const q = off / reach;
-    const saveP = clamp(0.97 - q * 0.38 - Math.max(0, speed - 19) * 0.022 + (skill - 0.7) * 0.3, 0.15, 0.97);
+    const saveP = clamp(1 - q * 0.36 - Math.max(0, speed - 19) * 0.022 + (skill - 0.7) * 0.3, 0.15, 0.97);
     if (rand() > saveP) {
       b.vx *= 0.9;
       b.vy *= 0.9;
       return false;
     }
     g.events.push({ type: 'save' });
-    if (speed < 18 || (q < 0.45 && rand() < 0.6)) {
+    if (speed < 17 || (q < 0.35 && rand() < 0.4)) {
       gain(g, p);
       return true;
     }
     // qaytaradi: yon tomonga yoki burchakka
     const side = Math.sign(b.x - p.x) || 1;
     const away = fwd(p.team);
-    knock(g, p, side * rnd(4, 10), away * rnd(-9, 5), rnd(0.5, 3.5));
+    knock(g, p, side * rnd(4, 10), away * rnd(-34, 0), rnd(0.5, 3.5));
     p.kickCooldown = 0.5;
     return true;
   }
@@ -563,6 +615,7 @@ function contacts(g: GameState) {
     const at = [clamp(p.x, 1, W - 1), clamp(p.y, 1, H - 1)];
     beginSet(g, 'freeKick', other(p.team), at[0], at[1]);
     g.events.push({ type: 'offside', team: p.team });
+    g.stats[p.team].offsides++;
     return;
   }
   const inc = Math.hypot(b.vx - p.vx, b.vy - p.vy);
@@ -571,7 +624,7 @@ function contacts(g: GameState) {
   if (b.shot) {
     // gavda bilan to'sish
     p.kickCooldown = 0.35;
-    if (b.z < 1.8 && bd < 0.6 && rand() < 0.65) knock(g, p, rnd(-7, 7), b.vy * rnd(-0.25, 0.45), rnd(1, 5));
+    if (b.z < 1.8 && bd < 0.6 && rand() < 0.65) knock(g, p, rnd(-7, 7), b.vy * rnd(-0.2, 0.85), rnd(1, 5));
     return;
   }
 
@@ -682,10 +735,11 @@ export function step(g: GameState, dt: number, input: Input) {
   if (g.phase === 'goal') return stepGoal(g, dt);
 
   if (g.phase === 'play') {
-    g.time += dt;
+    g.time += dt * g.pace;
+    g.stats[possession(g)].ball += dt;
     // muhim hujum paytida hushtak chalinmaydi (ko'pi bilan 4 soniya)
     const hot = depthOf(possession(g), g.ball.y) > 0.72 || g.ball.shot;
-    const over = (limit: number) => g.time >= limit && (!hot || g.time >= limit + 4);
+    const over = (limit: number) => g.time >= limit && (!hot || g.time >= limit + 4 * g.pace);
     if (g.half === 1 && over(MATCH_SECONDS / 2)) {
       g.half = 2;
       g.events.push({ type: 'half' });

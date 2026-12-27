@@ -80,7 +80,54 @@ export const DUR: Record<number, number> = {
 /**
  * o ga pozani yozadi. t: harakat boshlanganidan beri ulush (0..1), side: sakrash tomoni (modelga nisbatan, +1 = chap).
  */
-export function poseOf(o: Float32Array, act: number, t: number, phase: number, v: number, time: number, side: number, gk: boolean) {
+/** Nishonlash: 0 tizzada sirpanish, 1 sakrash, 2 qanot yoyish, 3 qo'l silkitish, 4 ko'kragini kerish, 5 qo'llar tepada. */
+function celebrate(o: Float32Array, v: number, time: number, kind: number) {
+  const arms = (x: number, z: number, fore: number) => {
+    o[P.armLX] = o[P.armRX] = x;
+    o[P.armLZ] = z;
+    o[P.armRZ] = -z;
+    o[P.foreL] = o[P.foreR] = fore;
+  };
+  if (kind === 0) {
+    arms(-0.7, 1.15, -0.1);
+    o[P.headX] = -0.4;
+    if (v < 3.5) {
+      // tizzada, gavda orqaga
+      o[P.rx] = -0.28;
+      o[P.thighLX] = o[P.thighRX] = 0.28;
+      o[P.thighLZ] = 0.16;
+      o[P.thighRZ] = -0.16;
+      o[P.shinL] = o[P.shinR] = 1.5;
+      o[P.footL] = o[P.footR] = 0.7;
+      o[P.y] = 0.5;
+    }
+  } else if (kind === 1) {
+    const j = Math.abs(Math.sin(time * 4.6));
+    arms(-2.8, 0.25, -0.15);
+    o[P.y] += 0.42 * j;
+    o[P.shinL] += 0.9 * j;
+    o[P.shinR] += 0.9 * j;
+  } else if (kind === 2) {
+    arms(0, 1.5 + 0.12 * Math.sin(time * 6), -0.05);
+    o[P.rz] += 0.12 * Math.sin(time * 3);
+    o[P.headX] = -0.15;
+  } else if (kind === 3) {
+    o[P.armRX] = -2.6;
+    o[P.armRZ] = -0.2 - 0.5 * Math.sin(time * 10);
+    o[P.foreR] = -0.5;
+    o[P.headX] = -0.2;
+  } else if (kind === 4) {
+    arms(0.35, 0.75, -1.5);
+    o[P.chestX] = -0.25;
+    o[P.headX] = -0.25;
+  } else {
+    arms(-2.7 + 0.25 * Math.sin(time * 9), 0.45, -0.25);
+    o[P.headX] = -0.3;
+    if (v < 1) o[P.y] += 0.22 * Math.abs(Math.sin(time * 5));
+  }
+}
+
+export function poseOf(o: Float32Array, act: number, t: number, phase: number, v: number, time: number, side: number, gk: boolean, kind = 5) {
   locomotion(o, phase, act === ACT.stun ? 0 : v, time, gk);
   if (act === ACT.shoot || act === ACT.poke) {
     // dvigatelda to'p darhol ketadi: harakat deyarli tegish lahzasidan boshlanadi
@@ -153,13 +200,7 @@ export function poseOf(o: Float32Array, act: number, t: number, phase: number, v
     o[P.foreL] = o[P.foreR] = key(t, 0, -0.9, 0.4, -0.25, 1, -0.3);
     o[P.chestX] = key(t, 0, -0.25, 0.5, 0.3, 1, 0.1);
   } else if (act === ACT.cheer) {
-    const j = Math.abs(Math.sin(time * 5));
-    o[P.armLX] = o[P.armRX] = -2.7 + 0.25 * Math.sin(time * 9);
-    o[P.armLZ] = 0.45;
-    o[P.armRZ] = -0.45;
-    o[P.foreL] = o[P.foreR] = -0.25;
-    o[P.headX] = -0.3;
-    if (v < 1) o[P.y] += 0.22 * j;
+    celebrate(o, v, time, kind);
   } else if (act === ACT.stun) {
     o[P.rx] += 0.2;
     o[P.chestX] += 0.25;

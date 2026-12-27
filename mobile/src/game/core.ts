@@ -6,7 +6,7 @@ export const W = 68;
 export const H = 105;
 export const GOAL_HALF = 3.66;
 export const GOAL_HEIGHT = 2.44;
-export const MATCH_SECONDS = 180; // real vaqt: 3 daqiqa = 90 o'yin daqiqasi
+export const MATCH_SECONDS = 180; // pace = 1 da 3 daqiqa = 90 o'yin daqiqasi
 
 export type Team = 0 | 1;
 
@@ -96,7 +96,27 @@ export type GameEvent =
 export type Button = 'a' | 'b' | 'c';
 export type KickKind = 'shoot' | 'pass' | 'through' | 'lob';
 
+export type TeamStats = { shots: number; onTarget: number; corners: number; fouls: number; offsides: number; ball: number };
+export type LogEntry = { min: number; team: Team; name: string; kind: 'goal' | 'yellow' | 'red' };
+export type Level = 0 | 1 | 2;
+
 export type GameState = {
+  /** O'yin vaqti necha barobar tez yuradi: 1 = 3 daqiqalik o'yin. */
+  pace: number;
+  /** Raqib darajasi: 0 oson, 1 o'rta, 2 qiyin. */
+  level: Level;
+  stats: [TeamStats, TeamStats];
+  log: LogEntry[];
+  /** Foydalanuvchi sprinti: quvvat 0..1 */
+  energy: number;
+  /** Fintdan keyingi tezlanish (soniya) va fint oralig'i. */
+  burst: number;
+  skillCd: number;
+  subs: number;
+  /** Zaxiradan kirgan futbolchilar (id). */
+  used: number[];
+  /** Oxirgi gol nishonlash turi. */
+  celeb: number;
   players: Sim[];
   ball: Ball;
   score: [number, number];

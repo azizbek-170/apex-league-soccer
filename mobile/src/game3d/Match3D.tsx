@@ -5,18 +5,23 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { Player } from '@/api/types';
-import { attackingButtons, CHARGE_TIME, createGame, type GameState, type Input, minuteOf, step } from '@/game/engine';
+import { attackingButtons, CHARGE_TIME, createGame, type GameState, type Input, MAX_SUBS, minuteOf, step, substitute } from '@/game/engine';
 
-import { capture, type Frame, Recorder, STRIDE } from './frame';
+import { capture, flipOf, type Frame, Recorder, STRIDE } from './frame';
+import { type Kits, pickKits } from './kits';
 import { Sound } from './sound';
+import type { Sky } from './stadium';
 import { type Shot, World } from './world';
 
 export type Match3DText = Record<
   'kickoff' | 'half' | 'corner' | 'throwIn' | 'goalKick' | 'freeKick' | 'penalty' | 'offside' | 'yellowCard' | 'redCard' | 'resumed' | 'sound' | 'on' | 'off' | 'woodwork' | 'keeperSave' | 'goal' | 'replay' | 'hint' | 'pause' | 'resume' | 'quit' |
-  'btnShoot' | 'btnPass' | 'btnLob' | 'btnTackle' | 'btnPress' | 'btnSwitch',
+  'btnShoot' | 'btnPass' | 'btnLob' | 'btnTackle' | 'btnPress' | 'btnSwitch' | 'btnSkill' |
+  'shotsN' | 'onTarget' | 'possessionN' | 'cornersN' | 'foulsN' | 'offsidesN' | 'subs' | 'subsLeft' | 'help' | 'helpRun' | 'helpAttack' | 'helpDefend' | 'helpSkill' | 'gotIt',
   string
 >;
 export type Perf = { fps: number; worst: number; step: number; draw: number; tier: number; calls: number; tris: number; w: number; h: number; dpr: number };
+
+export type Summary = Pick<GameState, 'stats' | 'log'>;
 
 type Props = {
   home: Player[];
@@ -27,6 +32,13 @@ type Props = {
   opponentName: string;
   text: Match3DText;
   inset: { left: number; right: number; top: number };
+  bench: Player[];
+  minutes: number;
+  level: 0 | 1 | 2;
+  sky: Sky;
+  /** Birinchi o'yin: boshqaruv yo'riqnomasi o'zi ochiladi. */
+  help: boolean;
+  onHelpSeen: () => Promise<void>;
   /** Saqlangan o'yin (GameState JSON) yoki null. */
   saved: string | null;
   sound: boolean;
@@ -34,7 +46,7 @@ type Props = {
   pauseSignal: number;
   onReady: () => Promise<void>;
   onFail: (reason: string) => Promise<void>;
-  onFinish: (goalsFor: number, goalsAgainst: number) => Promise<void>;
+  onFinish: (goalsFor: number, goalsAgainst: number, summary: Summary) => Promise<void>;
   onQuit: () => Promise<void>;
   onSave: (state: string) => Promise<void>;
   onSound: (on: boolean) => Promise<void>;
@@ -43,18 +55,20 @@ type Props = {
   dom?: import('expo/dom').DOMProps;
 };
 
-type Btn = 'a' | 'b' | 'c';
-const BTNS: Btn[] = ['a', 'b', 'c'];
+type Btn = 'a' | 'b' | 'c' | 'd';
+const BTNS: Btn[] = ['a', 'b', 'c', 'd'];
 /** Tugmalar burchakka yig'ilgan: o'ng/pastdan masofa va radius (px). */
 const PAD: Record<Btn, { r: number; right: number; bottom: number; color: string }> = {
   a: { r: 36, right: 62, bottom: 58, color: '#ff4d5e' },
   b: { r: 30, right: 142, bottom: 44, color: '#4d8dff' },
   c: { r: 28, right: 52, bottom: 134, color: '#ffc94a' },
+  d: { r: 24, right: 122, bottom: 108, color: '#3df5a0' },
 };
 const JOY = 50;
 const REPLAY_BEFORE = 3.4;
 const REPLAY_AFTER = 0.9;
 const REPLAY_SPEED = 0.6;
+const INTRO = 4.5;
 
 export default function Match3D(props: Props) {
   const { text, inset } = props;
@@ -66,7 +80,17 @@ export default function Match3D(props: Props) {
   const joyRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef<Partial<Record<Btn, HTMLDivElement | null>>>({});
-  const pad = useRef({ x: 0, y: 0, tap: { a: false, b: false, c: false }, held: { a: false, b: false, c: false } });
+  const pad = useRef({ x: 0, y: 0, run: false, tap: { a: false, b: false, c: false, d: false }, held: { a: false, b: false, c: false, d: false } });
+  const gameRef = useRef<GameState | null>(null);
+  const worldRef = useRef<World | null>(null);
+  const energyRef = useRef<HTMLDivElement>(null);
+  const [kits] = useState<Kits>(() => pickKits(props.opponentName));
+  const [half, setHalf] = useState(false);
+  const [subs, setSubs] = useState(false);
+  const [help, setHelp] = useState(props.help && !props.saved);
+  const [intro, setIntro] = useState(!props.saved);
+  const [out, setOut] = useState<number | null>(null);
+  const [, refresh] = useState(0);
   const pausedRef = useRef(false);
   const skipRef = useRef(false);
   const soundRef = useRef<Sound | null>(null);
@@ -80,7 +104,7 @@ export default function Match3D(props: Props) {
   const [replay, setReplay] = useState(false);
   const [paused, setPaused] = useState(false);
   const [hint, setHint] = useState(true);
-  pausedRef.current = paused;
+  pausedRef.current = paused || half || help;
   const [signal, setSignal] = useState(props.pauseSignal);
   if (signal !== props.pauseSignal) {
     setSignal(props.pauseSignal);
@@ -91,19 +115,21 @@ export default function Match3D(props: Props) {
   useEffect(() => {
     const cv = canvasRef.current!;
     const p0 = propsRef.current;
-    let g = createGame(p0.home, p0.homeFormation, p0.away, p0.awayFormation);
+    let g = createGame(p0.home, p0.homeFormation, p0.away, p0.awayFormation, false, { minutes: p0.minutes, level: p0.level });
     if (p0.saved) {
       try {
         const old = JSON.parse(p0.saved) as GameState;
-        if (old.players.length === g.players.length && !old.finished && old.players.every((p) => Number.isFinite(p.x + p.y + p.vx + p.vy))) g = old;
+        if (old.players.length === g.players.length && !old.finished && old.players.every((p) => Number.isFinite(p.x + p.y + p.vx + p.vy))) g = { ...g, ...old };
       } catch {
         // buzilgan yozuv: o'yin boshidan boshlanadi
       }
     }
     const resumed = g.clock > 0;
+    gameRef.current = g;
     let world: World;
     try {
-      world = new World(cv, g.players);
+      world = new World(cv, g.players, kits, p0.sky);
+      worldRef.current = world;
     } catch (e) {
       p0.onFail(String(e));
       return;
@@ -131,14 +157,17 @@ export default function Match3D(props: Props) {
       clearTimeout(toastT);
       toastT = setTimeout(() => setToast(null), card ? 2600 : 1500);
     };
-    say(resumed ? p0.text.resumed : p0.text.kickoff);
-    if (resumed) setPaused(true);
-    else audio.whistle(0.5);
-    timers.push(setTimeout(() => setHint(false), 7000));
+    if (resumed) {
+      say(p0.text.resumed);
+      setPaused(true);
+    }
+    let introT = resumed ? INTRO : 0;
+    timers.push(setTimeout(() => setHint(false), 12000));
 
     const rec = new Recorder();
     let goalAt = 0;
     let goalX = 0;
+    let angle = 0;
     let play: { frames: Frame[]; t: number } | null = null;
     let last = performance.now();
     let raf = 0;
@@ -174,7 +203,18 @@ export default function Match3D(props: Props) {
       let shot: Shot;
       let animDt = dt;
 
-      if (play) {
+      if (introT < INTRO) {
+        introT += dt;
+        if (skipRef.current) introT = INTRO;
+        skipRef.current = false;
+        frame = capture(g);
+        shot = { kind: 'intro', t: introT / INTRO };
+        if (introT >= INTRO) {
+          setIntro(false);
+          say(p0.text.kickoff);
+          audio.whistle(0.5);
+        }
+      } else if (play) {
         animDt = dt * REPLAY_SPEED;
         play.t += animDt;
         const at = play.frames[0].t + play.t;
@@ -188,11 +228,12 @@ export default function Match3D(props: Props) {
           return;
         }
         frame = play.frames[i];
-        shot = { kind: 'replay', goalX };
+        shot = { kind: 'replay', goalX, angle };
       } else {
         const q = pad.current;
-        const input: Input = { jx: q.y, jy: -q.x, a: q.tap.a || q.held.a, b: q.tap.b || q.held.b, c: q.tap.c || q.held.c };
-        q.tap.a = q.tap.b = q.tap.c = false;
+        const m = flipOf(g);
+        const input: Input = { jx: m * q.y, jy: -m * q.x, run: q.run, d: q.tap.d || q.held.d, a: q.tap.a || q.held.a, b: q.tap.b || q.held.b, c: q.tap.c || q.held.c };
+        q.tap.a = q.tap.b = q.tap.c = q.tap.d = false;
         const wasGoal = g.phase === 'goal';
         const k = Math.max(1, Math.ceil(dt / 0.0125));
         for (let i = 0; i < k; i++) step(g, dt / k, input);
@@ -203,15 +244,17 @@ export default function Match3D(props: Props) {
             audio.net();
             audio.roar(ev.team === 0 ? 1 : 0.55);
             audio.whistle(0.7);
-            goalX = Math.sign(-g.ball.y + 52.5) * 52.5;
+            goalX = m * Math.sign(-g.ball.y + 52.5) * 52.5;
+            angle = Math.floor(Math.random() * 3);
             timers.push(
               setTimeout(() => setGoal({ scorer: ev.scorer, mine: ev.team === 0 }), 700),
               setTimeout(() => setGoal(null), 4000),
             );
             P.onBuzz('goal');
           } else if (ev.type === 'half') {
-            say(P.text.half);
             audio.whistle(0.4, 0.8);
+            setHalf(true);
+            store();
           } else if (ev.type === 'kick') audio.kick(Math.hypot(g.ball.vx, g.ball.vy));
           else if (ev.type === 'foul') audio.whistle(0.45);
           else if (ev.type === 'offside') {
@@ -237,7 +280,7 @@ export default function Match3D(props: Props) {
             audio.roar(0.4);
           } else if (ev.type === 'full') {
             audio.whistle(0.3, 0.3, 0.9);
-            P.onFinish(g.score[0], g.score[1]);
+            P.onFinish(g.score[0], g.score[1], { stats: g.stats, log: g.log });
           }
         }
         audio.crowdAt(Math.max(0, Math.abs(g.ball.y - 52.5) - 20) / 32, dt);
@@ -251,8 +294,8 @@ export default function Match3D(props: Props) {
             frame = frames[0];
           }
         } else rec.push(frame);
-        lead += (Math.max(-5, Math.min(5, -g.ball.vy * 0.32)) - lead) * (1 - Math.exp(-3 * dt));
-        shot = play ? { kind: 'replay', goalX }
+        lead += (Math.max(-5, Math.min(5, -flipOf(g) * g.ball.vy * 0.32)) - lead) * (1 - Math.exp(-3 * dt));
+        shot = play ? { kind: 'replay', goalX, angle }
           : g.phase === 'goal' && g.phaseT > 1 && g.scorer != null ? { kind: 'hero', idx: g.scorer }
           : { kind: 'play', lead };
       }
@@ -282,10 +325,13 @@ export default function Match3D(props: Props) {
         bar.parentElement!.style.visibility = charge > 0 ? 'visible' : 'hidden';
         bar.style.width = `${charge * 100}%`;
         bar.style.background = charge > 0.88 ? '#ff5a6a' : charge > 0.5 ? '#ffc94a' : '#3df5a0';
+        const e = energyRef.current!;
+        e.style.width = `${g.energy * 34}px`;
+        e.style.background = g.energy > 0.35 ? '#3df5a0' : '#ff8a4d';
       } else tag.style.opacity = '0';
       if ((mapT += dt) > 0.08) {
         mapT = 0;
-        drawMap(mapRef.current, frame, g.players);
+        drawMap(mapRef.current, frame, g.players, kits);
       }
 
       if (!ready) {
@@ -313,6 +359,7 @@ export default function Match3D(props: Props) {
     };
     raf = requestAnimationFrame(loop);
     return () => {
+      worldRef.current = null;
       cancelAnimationFrame(raf);
       clearTimeout(toastT);
       timers.forEach(clearTimeout);
@@ -321,6 +368,7 @@ export default function Match3D(props: Props) {
       audio.dispose();
       world.dispose();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // boshqaruv: har barmoq alohida kuzatiladi
@@ -339,7 +387,7 @@ export default function Match3D(props: Props) {
 
   const down = (e: React.PointerEvent) => {
     soundRef.current?.unlock();
-    if (replay) {
+    if (replay || intro) {
       skipRef.current = true;
       return;
     }
@@ -375,6 +423,8 @@ export default function Match3D(props: Props) {
     let dx = e.clientX - joyAt.current.x;
     let dy = e.clientY - joyAt.current.y;
     const d = Math.hypot(dx, dy);
+    pad.current.run = d > JOY * 1.35; // joystik doiradan chiqarilsa: sprint
+    joyRef.current!.style.borderColor = pad.current.run ? '#3df5a0' : '#ffffff55';
     if (d > JOY) {
       dx *= JOY / d;
       dy *= JOY / d;
@@ -389,6 +439,7 @@ export default function Match3D(props: Props) {
     fingers.current.delete(e.pointerId);
     if (f === 'joy') {
       pad.current.x = pad.current.y = 0;
+      pad.current.run = false;
       showJoy(0, 0, false);
     } else if (f) {
       pad.current.held[f] = false;
@@ -397,9 +448,10 @@ export default function Match3D(props: Props) {
   };
 
   const labels: Record<Btn, string> = hud.attack
-    ? { a: text.btnShoot, b: text.btnPass, c: text.btnLob }
-    : { a: text.btnTackle, b: text.btnPress, c: text.btnSwitch };
-  const controls = !replay && !goal;
+    ? { a: text.btnShoot, b: text.btnPass, c: text.btnLob, d: text.btnSkill }
+    : { a: text.btnTackle, b: text.btnPress, c: text.btnSwitch, d: '' };
+  const controls = !replay && !goal && !intro;
+  const g = gameRef.current;
 
   return (
     <div style={S.root} onContextMenu={(e) => e.preventDefault()}>
@@ -410,6 +462,7 @@ export default function Match3D(props: Props) {
           <div ref={powerRef} style={{ height: '100%' }} />
         </div>
         <span ref={nameRef} />
+        <div ref={energyRef} style={{ height: 3, width: 34, margin: '1px auto 0', borderRadius: 2 }} />
       </div>
 
       <div style={{ ...S.fill, touchAction: 'none' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
@@ -426,7 +479,7 @@ export default function Match3D(props: Props) {
               }}
               style={{
                 ...S.btn, width: c.r * 2, height: c.r * 2, right: inset.right + c.right - c.r, bottom: c.bottom - c.r,
-                borderColor: c.color, background: c.color + '2e', visibility: controls ? 'visible' : 'hidden',
+                borderColor: c.color, background: c.color + '2e', visibility: controls && labels[b] ? 'visible' : 'hidden',
               }}>
               <small style={{ fontSize: 10, lineHeight: '11px', color: c.color }}>{b.toUpperCase()}</small>
               <span style={{ fontSize: Math.min(11, (c.r * 2.6) / Math.max(4, labels[b].length)) }}>{labels[b]}</span>
@@ -441,9 +494,9 @@ export default function Match3D(props: Props) {
           <i style={S.bar} />
         </button>
         <div style={S.board}>
-          <b style={{ ...S.team, borderLeft: '4px solid #1f5fe0' }}>{props.teamName}</b>
+          <b style={{ ...S.team, borderLeft: `5px solid ${kits.home.shirt}` }}>{props.teamName}</b>
           <b style={S.score}>{hud.a} - {hud.b}</b>
-          <b style={{ ...S.team, borderRight: '4px solid #f2612b' }}>{props.opponentName}</b>
+          <b style={{ ...S.team, borderRight: `5px solid ${kits.away.shirt}` }}>{props.opponentName}</b>
           <b style={S.clock}>{String(hud.min).padStart(2, '0')}&apos;</b>
         </div>
       </div>
@@ -461,9 +514,87 @@ export default function Match3D(props: Props) {
         </div>
       )}
       {replay && <div style={S.replay}>▶ {text.replay}</div>}
-      {paused && (
+      {intro && !help && (
+        <div style={S.intro}>
+          {([[props.teamName, props.homeFormation, 0], [props.opponentName, props.awayFormation, 1]] as const).map(([name, form, side]) => (
+            <div key={side} style={{ ...S.sheet, borderTop: `5px solid ${(side ? kits.away : kits.home).shirt}` }}>
+              <b style={{ fontSize: 16 }}>{name}</b> <span style={{ opacity: 0.7 }}>{form}</span>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1px 12px', marginTop: 5 }}>
+                {(g?.players ?? []).filter((p) => p.team === side).map((p) => (
+                  <span key={p.idx} style={S.cut}>{p.number} {p.name}</span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {help && (
         <div style={S.modal}>
-          <b style={{ fontSize: 26 }}>{text.pause}</b>
+          <b style={{ fontSize: 22 }}>{text.help}</b>
+          <div style={{ width: 'min(78%,620px)', fontSize: 14, lineHeight: 1.45, display: 'grid', gap: 7 }}>
+            {[text.helpRun, text.helpAttack, text.helpDefend, text.helpSkill].map((x) => <div key={x} style={S.line}>{x}</div>)}
+          </div>
+          <button
+            style={{ ...S.big, background: '#3df5a0', color: '#06281a' }}
+            onClick={() => {
+              setHelp(false);
+              props.onHelpSeen();
+            }}>
+            {text.gotIt}
+          </button>
+        </div>
+      )}
+      {(paused || half) && !help && g && subs && (
+        <div style={S.modal}>
+          <b style={{ fontSize: 14 }}>{text.subsLeft.replace('{n}', String(MAX_SUBS - g.subs))}</b>
+          <div style={{ display: 'flex', gap: 14, width: '88%', height: '66%' }}>
+            <div style={S.list}>
+              {g.players.filter((p) => p.team === 0 && !p.off).map((p) => (
+                <button key={p.idx} style={{ ...S.row, background: out === p.idx ? '#3df5a0' : '#ffffff1a', color: out === p.idx ? '#06281a' : '#fff' }} onClick={() => setOut(p.idx)}>
+                  <span style={{ width: 34, opacity: 0.7 }}>{p.position}</span><span style={S.cut}>{p.name}</span><b>{p.rating}</b>
+                </button>
+              ))}
+            </div>
+            <div style={S.list}>
+              {props.bench.filter((p) => !g.used.includes(p.id)).map((p) => {
+                const can = out != null && g.subs < MAX_SUBS && g.players[out].isGK === (p.position === 'GK');
+                return (
+                  <button
+                    key={p.id}
+                    disabled={!can}
+                    style={{ ...S.row, background: '#4d8dff33', color: '#fff', opacity: can ? 1 : 0.4 }}
+                    onClick={() => {
+                      if (out == null || !substitute(g, out, p)) return;
+                      worldRef.current?.repaint(out, g.players[out]);
+                      setOut(null);
+                      refresh((n) => n + 1);
+                    }}>
+                    <span style={{ width: 34, opacity: 0.7 }}>{p.position}</span><span style={S.cut}>{p.name}</span><b>{p.rating}</b>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <button style={{ ...S.big, background: '#3df5a0', color: '#06281a', padding: '8px 20px' }} onClick={() => setSubs(false)}>{text.gotIt}</button>
+        </div>
+      )}
+      {half && !paused && !subs && g && (
+        <div style={S.modal}>
+          <b style={{ fontSize: 22 }}>{text.half} · {g.score[0]} : {g.score[1]}</b>
+          <StatsTable g={g} text={text} />
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button style={{ ...S.big, background: '#ffffff1f', color: '#fff' }} onClick={() => setSubs(true)}>{text.subs}</button>
+            <button style={{ ...S.big, background: '#3df5a0', color: '#06281a' }} onClick={() => setHalf(false)}>{text.resume}</button>
+          </div>
+        </div>
+      )}
+      {paused && !help && !subs && (
+        <div style={S.modal}>
+          <b style={{ fontSize: 22 }}>{text.pause}</b>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button style={{ ...S.big, background: '#ffffff1f', color: '#fff' }} onClick={() => setSubs(true)}>{text.subs}</button>
+            <button style={{ ...S.big, background: '#ffffff1f', color: '#fff' }} onClick={() => setHelp(true)}>{text.help}</button>
+          </div>
           <button style={{ ...S.big, background: '#3df5a0', color: '#06281a' }} onClick={() => setPaused(false)}>{text.resume}</button>
           <button
             style={{ ...S.big, background: '#ffffff1f', color: '#fff' }}
@@ -481,7 +612,22 @@ export default function Match3D(props: Props) {
   );
 }
 
-function drawMap(cv: HTMLCanvasElement | null, f: Frame, players: { team: 0 | 1 }[]) {
+function StatsTable({ g, text }: { g: Summary; text: Match3DText }) {
+  const [a, b] = g.stats;
+  const all = a.ball + b.ball || 1;
+  const pa = Math.round((100 * a.ball) / all);
+  const rows: [string, string | number, string | number][] = [
+    [text.shotsN, a.shots, b.shots], [text.onTarget, a.onTarget, b.onTarget], [text.possessionN, `${pa}%`, `${100 - pa}%`],
+    [text.cornersN, a.corners, b.corners], [text.foulsN, a.fouls, b.fouls], [text.offsidesN, a.offsides, b.offsides],
+  ];
+  return (
+    <div style={{ width: 'min(70%,440px)', display: 'grid', gridTemplateColumns: '1fr 2fr 1fr', gap: '3px 10px', textAlign: 'center', fontSize: 14 }}>
+      {rows.flatMap(([k, x, y]) => [<b key={k + 1}>{x}</b>, <span key={k} style={{ opacity: 0.75 }}>{k}</span>, <b key={k + 2}>{y}</b>])}
+    </div>
+  );
+}
+
+function drawMap(cv: HTMLCanvasElement | null, f: Frame, players: { team: 0 | 1 }[], kits: Kits) {
   const c = cv?.getContext('2d');
   if (!cv || !c) return;
   const w = cv.width;
@@ -489,7 +635,7 @@ function drawMap(cv: HTMLCanvasElement | null, f: Frame, players: { team: 0 | 1 
   const X = (x: number) => (x / 105 + 0.5) * (w - 8) + 4;
   const Y = (z: number) => (z / 68 + 0.5) * (h - 8) + 4;
   c.clearRect(0, 0, w, h);
-  c.fillStyle = 'rgba(8,20,16,.6)';
+  c.fillStyle = 'rgba(8,20,16,.88)';
   c.fillRect(0, 0, w, h);
   c.strokeStyle = 'rgba(255,255,255,.5)';
   c.lineWidth = 2;
@@ -499,14 +645,13 @@ function drawMap(cv: HTMLCanvasElement | null, f: Frame, players: { team: 0 | 1 
   c.lineTo(w / 2, h - 3);
   c.stroke();
   players.forEach((p, i) => {
-    c.fillStyle = p.team === 0 ? '#5b9bff' : '#ff8a4d';
+    c.fillStyle = (p.team === 0 ? kits.home : kits.away).shirt;
     c.beginPath();
     c.arc(X(f.p[i * STRIDE]), Y(f.p[i * STRIDE + 1]), i === f.controlled ? 7 : 5, 0, 7);
     c.fill();
-    if (i === f.controlled) {
-      c.strokeStyle = '#fff';
-      c.stroke();
-    }
+    c.lineWidth = i === f.controlled ? 3 : 1;
+    c.strokeStyle = i === f.controlled ? '#3df5a0' : '#ffffffb0';
+    c.stroke();
   });
   c.fillStyle = '#fff';
   c.beginPath();
@@ -537,11 +682,17 @@ const S: Record<string, React.CSSProperties> = {
   team: { padding: '0 9px', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   score: { padding: '0 10px', background: '#fff', color: '#0b1020', fontSize: 16 },
   clock: { padding: '0 9px', color: '#3df5a0', background: '#00000040' },
-  map: { position: 'absolute', top: 8, width: 96, height: 62, borderRadius: 5, opacity: 0.85, pointerEvents: 'none' },
+  map: { position: 'absolute', top: 8, width: 96, height: 62, borderRadius: 5, pointerEvents: 'none' },
   toast: { position: 'absolute', top: 48, left: '50%', transform: 'translateX(-50%)', padding: '5px 16px', borderRadius: 14, background: '#000a', fontWeight: 800, fontSize: 15, pointerEvents: 'none' },
   hint: { position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)', width: '40%', textAlign: 'center', fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 10, background: '#0009', pointerEvents: 'none' },
   goal: { position: 'absolute', top: 52, left: '50%', transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, textShadow: '0 3px 12px #000', pointerEvents: 'none' },
   replay: { position: 'absolute', bottom: 14, right: 18, padding: '7px 14px', borderRadius: 6, background: '#0b1020cc', fontWeight: 800, fontSize: 13, pointerEvents: 'none' },
   modal: { position: 'absolute', inset: 0, background: '#0b1020d8', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: 'center' },
+  intro: { position: 'absolute', left: 0, right: 0, bottom: 16, display: 'flex', gap: 14, justifyContent: 'center', pointerEvents: 'none' },
+  sheet: { width: 'min(40%,320px)', background: '#0b1020dd', borderRadius: 10, padding: '8px 14px', fontSize: 12.5 },
+  cut: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, textAlign: 'left' },
+  line: { background: '#ffffff14', borderRadius: 10, padding: '7px 14px' },
+  list: { flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4, touchAction: 'pan-y' },
+  row: { display: 'flex', gap: 8, alignItems: 'center', padding: '7px 12px', borderRadius: 8, fontSize: 14, flexShrink: 0 },
   big: { minWidth: 240, padding: '12px 20px', borderRadius: 12, fontWeight: 800, fontSize: 16 },
 };

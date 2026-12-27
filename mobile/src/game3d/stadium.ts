@@ -59,7 +59,16 @@ class Flat {
   }
 }
 
-function pitch(group: THREE.Group, aniso: number) {
+export type Sky = 'day' | 'evening' | 'night' | 'rain';
+/** Maydon va tribuna yorug'ligi, osmon rangi. */
+export const SKIES: Record<Sky, { grass: string; crowd: string; clear: string; sun: number; amb: number; shadow: number; glow: number }> = {
+  day: { grass: '#ffffff', crowd: '#ffffff', clear: '#7fb4e6', sun: 2.3, amb: 1.9, shadow: 0.42, glow: 0 },
+  evening: { grass: '#f6dcc0', crowd: '#d9b9a8', clear: '#3a2b4a', sun: 2, amb: 1.6, shadow: 0.38, glow: 9 },
+  night: { grass: '#cfe0dc', crowd: '#8f9bc0', clear: '#070b18', sun: 2.1, amb: 1.6, shadow: 0.34, glow: 13 },
+  rain: { grass: '#a9bdb4', crowd: '#7c869c', clear: '#2a3240', sun: 1.3, amb: 1.7, shadow: 0.2, glow: 10 },
+};
+
+function pitch(group: THREE.Group, aniso: number, tint: string) {
   const rnd = seeded(7);
   const grain = canvas(256, 256, (c) => {
     c.fillStyle = '#e4e4e4';
@@ -90,7 +99,7 @@ function pitch(group: THREE.Group, aniso: number) {
     uv[i * 2 + 1] = pos.getZ(i) / 5;
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  const ground = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: grain, vertexColors: true, depthWrite: false }));
+  const ground = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: grain, vertexColors: true, depthWrite: false, color: tint }));
   ground.renderOrder = -10;
   group.add(ground);
 
@@ -228,9 +237,9 @@ function sweep(pts: PathPt[], a: [number, number], b: [number, number], mat: THR
   return new THREE.Mesh(g, mat);
 }
 
-function crowdTexture(aniso: number) {
+function crowdTexture(aniso: number, fans: string) {
   const rnd = seeded(42);
-  const cloth = ['#2a5fd8', '#2a5fd8', '#2a5fd8', '#cfd6e4', '#cfd6e4', '#1c2333', '#30384d', '#3b4258', '#a33531', '#c9973a', '#6b7280', '#56617a'];
+  const cloth = [fans, fans, fans, '#2a5fd8', '#cfd6e4', '#cfd6e4', '#1c2333', '#30384d', '#3b4258', '#a33531', '#c9973a', '#6b7280', '#56617a'];
   const skin = ['#f0c6a2', '#dfa980', '#c48a60', '#8f5c39'];
   const t = canvas(1024, 512, (c) => {
     const rows = 14;
@@ -311,17 +320,18 @@ export type Stadium = {
   tick: (time: number, excited: boolean) => void;
 };
 
-export function makeStadium(maxAniso: number): Stadium {
+export function makeStadium(maxAniso: number, sky: Sky, fans: string): Stadium {
+  const light = SKIES[sky];
   const aniso = Math.min(4, maxAniso);
   const group = new THREE.Group();
   const near = new THREE.Group();
-  pitch(group, aniso);
+  pitch(group, aniso, light.grass);
   goals(group);
 
-  const crowd = crowdTexture(aniso);
+  const crowd = crowdTexture(aniso, fans);
   const boards = boardTexture(aniso);
   const side = THREE.DoubleSide;
-  const mCrowd = new THREE.MeshBasicMaterial({ map: crowd, vertexColors: true, side });
+  const mCrowd = new THREE.MeshBasicMaterial({ map: crowd, vertexColors: true, side, color: light.crowd });
   const mBoard = new THREE.MeshBasicMaterial({ map: boards, side });
   const mWall = new THREE.MeshBasicMaterial({ color: '#1b2438', side });
   const mRoof = new THREE.MeshBasicMaterial({ color: '#0d1322', side });
@@ -345,17 +355,9 @@ export function makeStadium(maxAniso: number): Stadium {
     m.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
     return m;
   };
-  group.add(strip(-HX - 2, -HZ - 4, HX + 2, -HZ - 4));
-  for (const s of [-1, 1])
-    for (const z of [-1, 1]) {
-      const a = z * (GOAL_HALF + 2);
-      const b = z * (HZ + 2);
-      const p = Math.min(a, b);
-      const q = Math.max(a, b);
-      // matn maydon ichidan to'g'ri o'qilsin
-      group.add(s < 0 ? strip(-HX - 4, q, -HX - 4, p) : strip(HX + 4, p, HX + 4, q));
-    }
-  near.add(strip(HX + 2, HZ + 4, -HX - 2, HZ + 4));
+  // uzluksiz: darvoza orqasida ham uzilmaydi, matn maydon ichidan to'g'ri o'qiladi
+  group.add(strip(-HX - 4, -HZ - 4, HX + 4, -HZ - 4), strip(-HX - 4, HZ + 4, -HX - 4, -HZ - 4), strip(HX + 4, -HZ - 4, HX + 4, HZ + 4));
+  near.add(strip(HX + 4, HZ + 4, -HX - 4, HZ + 4));
 
   // projektorlar
   const glow = canvas(64, 64, (c) => {
@@ -370,7 +372,7 @@ export function makeStadium(maxAniso: number): Stadium {
   for (const x of [-60, -30, 0, 30, 60]) {
     const s = new THREE.Sprite(mGlow);
     s.position.set(x, 31, -HZ - 18);
-    s.scale.setScalar(10);
+    s.scale.setScalar(light.glow || 0.01);
     group.add(s);
   }
   near.visible = false;
