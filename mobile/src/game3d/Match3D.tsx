@@ -17,7 +17,7 @@ import { type Shot, World } from './world';
 export type Match3DText = Record<
   'kickoff' | 'half' | 'corner' | 'throwIn' | 'goalKick' | 'freeKick' | 'penalty' | 'offside' | 'yellowCard' | 'redCard' | 'resumed' | 'sound' | 'on' | 'off' | 'woodwork' | 'keeperSave' | 'goal' | 'replay' | 'hint' | 'pause' | 'resume' | 'quit' |
   'shootout' | 'penAim' | 'penDive' |
-  'btnShoot' | 'btnPass' | 'btnLob' | 'btnTackle' | 'btnPress' | 'btnSwitch' | 'btnSkill' |
+  'btnShoot' | 'btnPass' | 'btnLob' | 'btnTackle' | 'btnPress' | 'btnSwitch' |
   'shotsN' | 'onTarget' | 'possessionN' | 'cornersN' | 'foulsN' | 'offsidesN' | 'subs' | 'subsLeft' | 'help' | 'helpRun' | 'helpAttack' | 'helpDefend' | 'helpSkill' | 'gotIt',
   string
 >;
@@ -62,14 +62,13 @@ type Props = {
   dom?: import('expo/dom').DOMProps;
 };
 
-type Btn = 'a' | 'b' | 'c' | 'd';
-const BTNS: Btn[] = ['a', 'b', 'c', 'd'];
+type Btn = 'a' | 'b' | 'c';
+const BTNS: Btn[] = ['a', 'b', 'c'];
 /** Tugmalar burchakka yig'ilgan: o'ng/pastdan masofa va radius (px). */
 const PAD_BASE: Record<Btn, { r: number; right: number; bottom: number; color: string }> = {
   a: { r: 36, right: 62, bottom: 58, color: '#ff4d5e' },
   b: { r: 30, right: 142, bottom: 44, color: '#4d8dff' },
   c: { r: 28, right: 52, bottom: 134, color: '#ffc94a' },
-  d: { r: 24, right: 122, bottom: 108, color: '#3df5a0' },
 };
 const padOf = (k: number) =>
   Object.fromEntries(BTNS.map((b) => { const c = PAD_BASE[b]; return [b, { r: c.r * k, right: c.right * k, bottom: c.bottom * k, color: c.color }]; })) as typeof PAD_BASE;
@@ -92,7 +91,7 @@ export default function Match3D(props: Props) {
   const joyRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef<Partial<Record<Btn, HTMLDivElement | null>>>({});
-  const pad = useRef({ x: 0, y: 0, run: false, tap: { a: false, b: false, c: false, d: false }, held: { a: false, b: false, c: false, d: false } });
+  const pad = useRef({ x: 0, y: 0, run: false, tap: { a: false, b: false, c: false, d: false }, held: { a: false, b: false, c: false } });
   const gameRef = useRef<GameState | null>(null);
   const worldRef = useRef<World | null>(null);
   const energyRef = useRef<HTMLDivElement>(null);
@@ -254,7 +253,7 @@ export default function Match3D(props: Props) {
         } else penHold = g.pens?.wait ? 1 : g.phase === 'goal' ? 0 : penHold - dt;
         const pen = penHold > 0;
         const s = m * Math.sign(penX);
-        const input: Input = { jx: pen ? s * q.x : m * q.y, jy: pen ? s * q.y : -m * q.x, run: q.run, d: q.tap.d || q.held.d, a: q.tap.a || q.held.a, b: q.tap.b || q.held.b, c: q.tap.c || q.held.c };
+        const input: Input = { jx: pen ? s * q.x : m * q.y, jy: pen ? s * q.y : -m * q.x, run: q.run, d: q.tap.d, a: q.tap.a || q.held.a, b: q.tap.b || q.held.b, c: q.tap.c || q.held.c };
         q.tap.a = q.tap.b = q.tap.c = q.tap.d = false;
         const wasGoal = g.phase === 'goal';
         const k = Math.max(1, Math.ceil(dt / 0.0125));
@@ -444,7 +443,11 @@ export default function Match3D(props: Props) {
         bestD = d;
       }
     }
-    if (!best) return;
+    if (!best) {
+      // o'ng tomonda bo'sh joyga tegish: fint (alohida tugmasi yo'q)
+      if (hud.attack && !hud.pens) pad.current.tap.d = true;
+      return;
+    }
     fingers.current.set(e.pointerId, best);
     pad.current.tap[best] = pad.current.held[best] = true;
     btnRefs.current[best]!.style.scale = '0.86';
@@ -480,9 +483,9 @@ export default function Match3D(props: Props) {
     }
   };
 
-  const labels: Record<Btn, string> = hud.pens ? { a: hud.attack ? text.btnShoot : '', b: '', c: '', d: '' } : hud.attack
-    ? { a: text.btnShoot, b: text.btnPass, c: text.btnLob, d: text.btnSkill }
-    : { a: text.btnTackle, b: text.btnPress, c: text.btnSwitch, d: '' };
+  const labels: Record<Btn, string> = hud.pens ? { a: hud.attack ? text.btnShoot : '', b: '', c: '' } : hud.attack
+    ? { a: text.btnShoot, b: text.btnPass, c: text.btnLob }
+    : { a: text.btnTackle, b: text.btnPress, c: text.btnSwitch };
   const controls = !replay && !goal && !intro;
   const g = gameRef.current;
 

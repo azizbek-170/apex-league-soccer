@@ -167,7 +167,7 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
       yellowCard: t('yellowCard'), redCard: t('redCard'), resumed: t('resumed'), sound: t('sound'), on: t('on'), off: t('off'), woodwork: t('woodwork'),
       keeperSave: t('keeperSave'), goal: t('goal'), replay: t('replay'), hint: t('goalsHint'), pause: t('pause'), resume: t('resume'), quit: t('quit'),
       shootout: t('shootout'), penAim: t('penAim'), penDive: t('penDive'),
-      btnShoot: t('btnShoot'), btnPass: t('btnPass'), btnLob: t('btnLob'), btnTackle: t('btnTackle'), btnPress: t('btnPress'), btnSwitch: t('btnSwitch'), btnSkill: t('btnSkill'),
+      btnShoot: t('btnShoot'), btnPass: t('btnPass'), btnLob: t('btnLob'), btnTackle: t('btnTackle'), btnPress: t('btnPress'), btnSwitch: t('btnSwitch'),
       shotsN: t('shotsN'), onTarget: t('onTarget'), possessionN: t('possessionN'), cornersN: t('cornersN'), foulsN: t('foulsN'), offsidesN: t('offsidesN'),
       subs: t('subs'), subsLeft: t('subsLeft'), help: t('help'), helpRun: t('helpRun'), helpAttack: t('helpAttack'), helpDefend: t('helpDefend'),
       helpSkill: t('helpSkill'), gotIt: t('gotIt'),
