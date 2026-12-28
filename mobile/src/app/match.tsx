@@ -262,7 +262,7 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
           {stuck ? (
             <View style={s.stuck}>
               <Text style={s.modalTitle}>{t('errorTitle')}</Text>
-              <Text style={s.reward} numberOfLines={4}>{stuck === 'webview' ? t('webviewHelp') : stuck}</Text>
+              <Text style={[s.reward, s.stuckText]} numberOfLines={4}>{stuck === 'webview' ? t('webviewHelp') : stuck}</Text>
               {stuck === 'webview' && Platform.OS === 'android' && (
                 <Button
                   title={t('webviewUpdate')}
@@ -599,7 +599,8 @@ const s = StyleSheet.create({
   toast: { backgroundColor: '#000000aa', paddingHorizontal: 16, paddingVertical: 6, borderRadius: 12 },
   toastText: { color: '#fff', fontSize: 17, fontWeight: '900' },
   probe: { position: 'absolute', width: 40, height: 40, left: 0, top: 0, opacity: 0.01 },
-  stuck: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  stuck: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 48 },
+  stuckText: { textAlign: 'center' },
   cover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#070b18' },
   modal: {
     position: 'absolute',
