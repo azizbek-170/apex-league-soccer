@@ -1,15 +1,16 @@
 'use no memo';
 // O'yin sikli o'zgaruvchan (mutable) simulyatsiya ref'larida ishlaydi va har kadrda qayta chiziladi,
 // shuning uchun React Compiler memoizatsiyasi bu faylda o'chirilgan.
+import Constants from 'expo-constants';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { BackHandler, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { api, ApiError } from '@/api/client';
+import { api, API_URL, ApiError } from '@/api/client';
 import type { MatchMode, MatchReward } from '@/api/types';
 import { Button, ErrorView, Loading } from '@/components/ui';
 import { Celebration } from '@/game/Celebration';
@@ -76,6 +77,22 @@ export default function MatchScreen() {
   return flat ? <Match teams={teams.data} /> : <MatchWorld teams={teams.data} onFail={() => setFlat(true)} />;
 }
 
+/** Telefon logini ko'rib bo'lmaydi: 3D oyna qaysi bosqichga yetgani server jurnaliga yoziladi (faqat ishlab chiqishda). */
+const trace = (step: string) => {
+  if (__DEV__ && Platform.OS !== 'web') fetch(`${API_URL}/health?step=${encodeURIComponent(step.slice(0, 300))}`).catch(() => {});
+};
+/** Sahifa ochilgani va undagi xatolar shu orqali ilovaga aytiladi. */
+const PAGE_PROBE = `if(!window.__als){window.__als=1;var p=function(s){try{window.ReactNativeWebView.postMessage(JSON.stringify({type:'als',data:s}))}catch(e){}};
+window.addEventListener('error',function(e){p('xato: '+(e.message||('yuklanmadi '+((e.target||{}).src||''))))},true);
+window.addEventListener('unhandledrejection',function(e){p('xato: '+((e.reason||{}).message||e.reason))});p('sahifa');}`;
+/** Expo Go'da sahifa manzili API kabi Metro manzilidan olinadi: standart yo'l ba'zan localhost'ga tushib qoladi. */
+const PAGE_URL =
+  __DEV__ && Platform.OS !== 'web' && Constants.expoConfig?.hostUri
+    ? `http://${Constants.expoConfig.hostUri.split('/')[0]}/_expo/@dom/Match3D.tsx?file=./src/game3d/Match3D.tsx`
+    : undefined;
+const PAGE_WAIT = 8000;
+const READY_WAIT = 60000;
+
 /** 3D o'yin (WebView ichida WebGL) va uning ustidagi native natija ekrani. */
 function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
   const { t } = useI18n();
@@ -83,6 +100,35 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
   const [ready, setReady] = useState(false);
   const [score, setScore] = useState<[number, number] | null>(null);
   const [pauseSignal, setPauseSignal] = useState(0);
+  // 0: Expo WebView, 1: react-native-webview. Birinchisi jim qolsa, ikkinchisi sinaladi
+  const [view, setView] = useState<0 | 1>(0);
+  const [round, setRound] = useState(0);
+  const [stuck, setStuck] = useState<string | null>(null);
+  const opened = useRef(false);
+  const lastError = useRef('');
+  useEffect(() => {
+    if (ready || Platform.OS === 'web') return;
+    opened.current = false;
+    trace(`boshlandi v${view} ${PAGE_URL ?? 'ichki'}`);
+    const a = setTimeout(() => {
+      if (opened.current || view === 1) return;
+      trace('v0 ochilmadi, v1 sinaladi');
+      setView(1);
+    }, PAGE_WAIT);
+    const b = setTimeout(() => {
+      trace(`tayyor bo'lmadi v${view} ${lastError.current}`);
+      setStuck(lastError.current || 'timeout');
+    }, READY_WAIT);
+    return () => {
+      clearTimeout(a);
+      clearTimeout(b);
+    };
+  }, [view, round, ready]);
+  const heard = (step: string) => {
+    trace(`v${view} ${step}`);
+    opened.current = true;
+    if (step.startsWith('xato')) lastError.current = step;
+  };
   const over = useRef(false);
   const [summary, setSummary] = useState<Summary | null>(null);
   const finish = (a: number, b: number, sum?: Summary) => {
@@ -120,7 +166,20 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
     <View style={s.root}>
       <StatusBar hidden />
       <Match3D
-        dom={{ scrollEnabled: false, mediaPlaybackRequiresUserAction: false, style: { flex: 1, backgroundColor: '#070b18' } }}
+        key={`${view}-${round}`}
+        dom={{
+          scrollEnabled: false, mediaPlaybackRequiresUserAction: false, style: { flex: 1, backgroundColor: '#070b18' },
+          overrideUri: PAGE_URL,
+          useExpoDOMWebView: view === 0,
+          injectedJavaScriptBeforeContentLoaded: PAGE_PROBE,
+          injectedJavaScript: PAGE_PROBE,
+          onMessage: (e) => {
+            const m = JSON.parse(e.nativeEvent.data);
+            if (m.type === 'als') heard(String(m.data));
+          },
+          onError: (e) => heard(`xato: ${e.nativeEvent.code} ${e.nativeEvent.description}`),
+          onHttpError: (e) => heard(`xato: http ${e.nativeEvent.statusCode}`),
+        }}
         home={teams.home}
         homeFormation={teams.homeFormation}
         away={teams.away}
@@ -128,7 +187,7 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
         teamName={teams.teamName}
         opponentName={teams.opponentName}
         text={text}
-        saved={teams.state}
+        saved={teams.state && encodeURIComponent(teams.state)}
         sound={teams.prefs.sound}
         bench={teams.bench}
         minutes={teams.prefs.minutes}
@@ -149,7 +208,10 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
           savePrefs({ sound: on });
         }}
         inset={{ left: inset.left, right: inset.right, top: inset.top }}
-        onReady={async () => setReady(true)}
+        onReady={async () => {
+          trace(`v${view} tayyor`);
+          setReady(true);
+        }}
         onFail={async (reason) => {
           console.warn('[ALS 3D] WebGL ishga tushmadi, 2D ga qaytildi:', reason);
           onFail();
@@ -170,7 +232,25 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
       />
       {!ready && (
         <View style={s.cover}>
-          <Loading />
+          {stuck ? (
+            <View style={s.stuck}>
+              <Text style={s.modalTitle}>{t('errorTitle')}</Text>
+              <Text style={s.reward} numberOfLines={3}>{stuck}</Text>
+              <Button
+                title={t('retry')}
+                onPress={() => {
+                  setStuck(null);
+                  setView(0);
+                  setRound((n) => n + 1);
+                }}
+                style={s.modalBtn}
+              />
+              <Button title="2D" variant="ghost" onPress={onFail} style={s.modalBtn} />
+              <Button title={t('backHome')} variant="ghost" onPress={() => router.back()} style={s.modalBtn} />
+            </View>
+          ) : (
+            <Loading />
+          )}
         </View>
       )}
       {score && <ResultView score={score} match={teams} summary={summary} />}
@@ -482,6 +562,7 @@ const s = StyleSheet.create({
   toastTop: { justifyContent: 'flex-start', paddingTop: 52 },
   toast: { backgroundColor: '#000000aa', paddingHorizontal: 16, paddingVertical: 6, borderRadius: 12 },
   toastText: { color: '#fff', fontSize: 17, fontWeight: '900' },
+  stuck: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
   cover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#070b18' },
   modal: {
     position: 'absolute',

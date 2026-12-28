@@ -46,7 +46,7 @@ type Props = {
   /** Birinchi o'yin: boshqaruv yo'riqnomasi o'zi ochiladi. */
   help: boolean;
   onHelpSeen: () => Promise<void>;
-  /** Saqlangan o'yin (GameState JSON) yoki null. */
+  /** Saqlangan o'yin (GameState JSON, encodeURIComponent bilan) yoki null. */
   saved: string | null;
   sound: boolean;
   /** Har oshganda o'yin pauzaga o'tadi (Android "orqaga" tugmasi). */
@@ -130,7 +130,7 @@ export default function Match3D(props: Props) {
     let g = createGame(p0.home, p0.homeFormation, p0.away, p0.awayFormation, false, { minutes: p0.minutes, level: p0.level, cup: p0.cup });
     if (p0.saved) {
       try {
-        const old = JSON.parse(p0.saved) as GameState;
+        const old = JSON.parse(decodeURIComponent(p0.saved)) as GameState;
         if (old.players.length === g.players.length && !old.finished && old.players.every((p) => Number.isFinite(p.x + p.y + p.vx + p.vy))) g = { ...g, ...old };
       } catch {
         // buzilgan yozuv: o'yin boshidan boshlanadi
