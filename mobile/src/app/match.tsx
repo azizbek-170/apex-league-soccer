@@ -6,8 +6,9 @@ import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { BackHandler, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Linking, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { WebView } from 'react-native-webview';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api, API_URL, ApiError } from '@/api/client';
@@ -92,6 +93,8 @@ const PAGE_URL =
     : undefined;
 const PAGE_WAIT = 8000;
 const READY_WAIT = 60000;
+/** Internetsiz eng oddiy sahifa: u ham javob bermasa, telefondagi WebView'ning o'zi ishlamayapti. */
+const PLAIN = { html: '<script>window.ReactNativeWebView.postMessage(navigator.userAgent)</script>' };
 
 /** 3D o'yin (WebView ichida WebGL) va uning ustidagi native natija ekrani. */
 function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
@@ -106,15 +109,21 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
   const [stuck, setStuck] = useState<string | null>(null);
   const opened = useRef(false);
   const lastError = useRef('');
+  const alive = useRef(false);
   useEffect(() => {
     if (ready || Platform.OS === 'web') return;
     opened.current = false;
     trace(`boshlandi v${view} ${PAGE_URL ?? 'ichki'}`);
     // Telefondagi WebView umuman ishlaydimi: javob kelmasa, muammo sahifada emas
     trace(`telefon android=${Platform.Version} expo=${Constants.expoVersion}`);
-    Constants.getWebViewUserAgentAsync().then((ua) => trace(`webview ${ua}`), (e) => trace(`webview xato ${e}`));
     const a = setTimeout(() => {
-      if (opened.current || view === 1) return;
+      if (opened.current) return;
+      if (view === 1) {
+        if (alive.current) return;
+        trace('webview umuman javob bermadi');
+        setStuck('webview');
+        return;
+      }
       trace('v0 ochilmadi, v1 sinaladi');
       setView(1);
     }, PAGE_WAIT);
@@ -238,10 +247,31 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
       />
       {!ready && (
         <View style={s.cover}>
+          {view === 1 && !stuck && (
+            <View style={s.probe}>
+              <WebView
+                source={PLAIN}
+                originWhitelist={['*']}
+                onMessage={(e) => {
+                  alive.current = true;
+                  trace(`oddiy sahifa ishladi ${e.nativeEvent.data}`);
+                }}
+              />
+            </View>
+          )}
           {stuck ? (
             <View style={s.stuck}>
               <Text style={s.modalTitle}>{t('errorTitle')}</Text>
-              <Text style={s.reward} numberOfLines={3}>{stuck}</Text>
+              <Text style={s.reward} numberOfLines={4}>{stuck === 'webview' ? t('webviewHelp') : stuck}</Text>
+              {stuck === 'webview' && Platform.OS === 'android' && (
+                <Button
+                  title={t('webviewUpdate')}
+                  onPress={() => {
+                    Linking.openURL('market://details?id=com.google.android.webview').catch(() => {});
+                  }}
+                  style={s.modalBtn}
+                />
+              )}
               <Button
                 title={t('retry')}
                 onPress={() => {
@@ -568,6 +598,7 @@ const s = StyleSheet.create({
   toastTop: { justifyContent: 'flex-start', paddingTop: 52 },
   toast: { backgroundColor: '#000000aa', paddingHorizontal: 16, paddingVertical: 6, borderRadius: 12 },
   toastText: { color: '#fff', fontSize: 17, fontWeight: '900' },
+  probe: { position: 'absolute', width: 40, height: 40, left: 0, top: 0, opacity: 0.01 },
   stuck: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
   cover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#070b18' },
   modal: {
