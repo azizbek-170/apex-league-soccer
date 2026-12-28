@@ -110,6 +110,9 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
     if (ready || Platform.OS === 'web') return;
     opened.current = false;
     trace(`boshlandi v${view} ${PAGE_URL ?? 'ichki'}`);
+    // Telefondagi WebView umuman ishlaydimi: javob kelmasa, muammo sahifada emas
+    trace(`telefon android=${Platform.Version} expo=${Constants.expoVersion}`);
+    Constants.getWebViewUserAgentAsync().then((ua) => trace(`webview ${ua}`), (e) => trace(`webview xato ${e}`));
     const a = setTimeout(() => {
       if (opened.current || view === 1) return;
       trace('v0 ochilmadi, v1 sinaladi');
@@ -177,6 +180,9 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
             const m = JSON.parse(e.nativeEvent.data);
             if (m.type === 'als') heard(String(m.data));
           },
+          onLoadStart: () => trace(`v${view} yuklash boshlandi`),
+          onLoadEnd: () => trace(`v${view} yuklash tugadi`),
+          onLayout: (e) => trace(`v${view} o'lcham ${Math.round(e.nativeEvent.layout.width)}x${Math.round(e.nativeEvent.layout.height)}`),
           onError: (e) => heard(`xato: ${e.nativeEvent.code} ${e.nativeEvent.description}`),
           onHttpError: (e) => heard(`xato: http ${e.nativeEvent.statusCode}`),
         }}
