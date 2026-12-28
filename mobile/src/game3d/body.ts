@@ -19,8 +19,8 @@ const REST: [parent: number, x: number, y: number, z: number][] = [
   [2, 0, 1.7, 0], // soch: alohida suyak, soch turi shu suyakning kattaligi bilan beriladi
 ];
 export const BONES = REST.length;
-/** 0 = qisqa, 1 = juda qisqa, 2 = jingalak */
-export const HAIR_SCALE = [1, 0.95, 1.18];
+/** 0 = qisqa, 1 = juda qisqa, 2 = jingalak, 3 = qirilgan (faqat bo'yalgan) */
+export const HAIR_SCALE = [1, 0.95, 1.18, 0.7];
 
 export function makeSkeleton(hair: number) {
   const bones = REST.map(() => new THREE.Bone());
@@ -162,8 +162,28 @@ export function makeBody() {
       { y: 1.765, rx: 0.062, rz: 0.078, b: head },
       { y: 1.795, rx: 0.001, rz: 0.001, b: head },
     ],
-    12, A.head,
+    16, A.head,
   );
+  // burun va quloqlar
+  b.tube(
+    [
+      { y: 1.626, rx: 0.004, rz: 0.004, z: 0.092, b: head },
+      { y: 1.632, rx: 0.013, rz: 0.013, z: 0.096, b: head },
+      { y: 1.65, rx: 0.009, rz: 0.012, z: 0.094, b: head },
+      { y: 1.676, rx: 0.006, rz: 0.006, z: 0.09, b: head },
+    ],
+    6, A.skin,
+  );
+  for (const s of [1, -1])
+    b.tube(
+      [
+        { y: 1.622, rx: 0.002, rz: 0.004, x: 0.073 * s, z: -0.002, b: head },
+        { y: 1.64, rx: 0.007, rz: 0.012, x: 0.078 * s, z: -0.004, b: head },
+        { y: 1.668, rx: 0.008, rz: 0.017, x: 0.081 * s, z: -0.006, b: head },
+        { y: 1.684, rx: 0.002, rz: 0.008, x: 0.079 * s, z: -0.004, b: head },
+      ],
+      6, A.skin,
+    );
   b.tube(
     [
       { y: 1.635, rx: 0.07, rz: 0.088, z: -0.012, tilt: 0.095, b: BONE.hair },
@@ -180,8 +200,8 @@ export function makeBody() {
     [
       { y: 0.79, rx: 0.12, rz: 0.08, b: hips },
       { y: 0.83, rx: 0.168, rz: 0.118, b: hips },
-      { y: 0.93, rx: 0.166, rz: 0.12, b: hips },
-      { y: 0.99, rx: 0.15, rz: 0.105, b: hips },
+      { y: 0.92, rx: 0.156, rz: 0.108, b: hips },
+      { y: 0.96, rx: 0.13, rz: 0.088, b: hips },
     ],
     12, A.shorts,
   );
@@ -195,10 +215,12 @@ export function makeBody() {
     // qo'l
     b.tube(
       [
-        { y: 0.765, rx: 0.001, rz: 0.001, x: ax, b: fore },
-        { y: 0.785, rx: 0.018, rz: 0.032, x: ax, b: fore },
-        { y: 0.83, rx: 0.021, rz: 0.04, x: ax, b: fore },
-        { y: 0.875, rx: 0.025, rz: 0.028, x: ax, b: fore },
+        { y: 0.748, rx: 0.001, rz: 0.001, x: ax - 0.012 * s, b: fore },
+        { y: 0.753, rx: 0.014, rz: 0.03, x: ax - 0.011 * s, b: fore },
+        { y: 0.785, rx: 0.019, rz: 0.043, x: ax - 0.006 * s, b: fore },
+        { y: 0.832, rx: 0.022, rz: 0.047, x: ax, b: fore },
+        { y: 0.862, rx: 0.023, rz: 0.036, x: ax, b: fore },
+        { y: 0.885, rx: 0.025, rz: 0.028, x: ax, b: fore },
         { y: 0.99, rx: 0.036, rz: 0.038, x: ax, b: fore },
         { y: 1.09, rx: 0.041, rz: 0.042, x: ax, b: fore, b2: arm, w2: 0.15 },
         { y: 1.14, rx: 0.04, rz: 0.042, x: ax, b: arm, b2: fore, w2: 0.5 },
@@ -206,6 +228,16 @@ export function makeBody() {
         { y: 1.28, rx: 0.044, rz: 0.046, x: ax, b: arm },
       ],
       8, A.skin,
+    );
+    // bosh barmoq
+    b.tube(
+      [
+        { y: 0.79, rx: 0.004, rz: 0.005, x: ax - 0.012 * s, z: 0.064, b: fore },
+        { y: 0.802, rx: 0.011, rz: 0.012, x: ax - 0.01 * s, z: 0.06, b: fore },
+        { y: 0.834, rx: 0.012, rz: 0.014, x: ax - 0.005 * s, z: 0.047, b: fore },
+        { y: 0.87, rx: 0.01, rz: 0.012, x: ax, z: 0.018, b: fore },
+      ],
+      6, A.skin,
     );
     b.tube(
       [
@@ -280,7 +312,7 @@ export function lookFor(name: string) {
   let seed = 7;
   for (const ch of name) seed = (seed * 31 + ch.charCodeAt(0)) % 99991;
   const r = (n: number, k: number) => Math.floor(Math.abs(Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453) % 1 * n);
-  return { skin: SKINS[r(5, 1)], hair: HAIRS[r(5, 2)], shoe: SHOES[r(5, 3)], style: r(3, 4), beard: r(3, 5) === 0 };
+  return { skin: SKINS[r(5, 1)], hair: HAIRS[r(5, 2)], shoe: SHOES[r(5, 3)], style: r(4, 4), beard: r(3, 5), brow: r(3, 6), tall: 0.955 + r(10, 7) * 0.01, wide: 0.95 + r(9, 8) * 0.0125 };
 }
 export type Item = { kit: Kit; number: number; name: string; look: ReturnType<typeof lookFor> };
 
@@ -291,16 +323,17 @@ const ROWS = 4;
 
 export function paintCell(c: CanvasRenderingContext2D, i: number, it: Item) {
   c.save();
+  c.scale(c.canvas.width / (TEX * COLS), c.canvas.width / (TEX * COLS));
   c.translate((i % COLS) * TEX, Math.floor(i / COLS) * TEX);
   paint(c, it.kit, it.number, it.name, it.look);
   c.restore();
 }
 
-/** Hamma futbolchilarning rasmi bitta katta teksturada. */
-export function makeAtlas(items: Item[]) {
+/** Hamma futbolchilarning rasmi bitta katta teksturada. k: tiniqlik (1 = 256 px katak). */
+export function makeAtlas(items: Item[], k: number) {
   const cv = document.createElement('canvas');
-  cv.width = TEX * COLS;
-  cv.height = TEX * ROWS;
+  cv.width = TEX * COLS * k;
+  cv.height = TEX * ROWS * k;
   const c = cv.getContext('2d')!;
   items.forEach((it, i) => paintCell(c, i, it));
   const t = new THREE.CanvasTexture(cv);
@@ -399,33 +432,89 @@ function paint(c: CanvasRenderingContext2D, kit: Kit, number: number, name: stri
   fill(A.sock, kit.socks);
   c.fillStyle = kit.trim;
   c.fillRect(0, A.sock[1] + 3, 128, 5);
+  // mato soyasi: qo'l ostida va etakda to'qroq, ko'krakda yorug'roq
+  const cloth = (a: Area, deep: number) => {
+    for (const mid of [0, 0.5, 1]) {
+      const x = a[0] + mid * a[2];
+      const g = c.createLinearGradient(x - a[2] * 0.12, 0, x + a[2] * 0.12, 0);
+      g.addColorStop(0, '#00000000');
+      g.addColorStop(0.5, `rgba(0,0,0,${deep})`);
+      g.addColorStop(1, '#00000000');
+      c.fillStyle = g;
+      c.fillRect(Math.max(a[0], x - a[2] * 0.12), a[1], Math.min(a[2] * 0.24, a[2]), a[3]);
+    }
+    const d = c.createLinearGradient(0, a[1], 0, a[1] + a[3]);
+    d.addColorStop(0, '#ffffff22');
+    d.addColorStop(0.45, '#00000000');
+    d.addColorStop(1, `rgba(0,0,0,${deep})`);
+    c.fillStyle = d;
+    c.fillRect(a[0], a[1], a[2], a[3]);
+  };
+  c.save();
+  c.beginPath();
+  c.rect(0, 0, TEX, A.shorts[1] + A.shorts[3]);
+  c.clip();
+  cloth(A.torso, 0.24);
+  cloth(A.shorts, 0.28);
+  c.restore();
   // yuz: old tomoni u=.75 -> x=96
   fill(A.head, look.skin);
   const hy = A.head[1];
-  c.fillStyle = shade(look.skin, 0.8);
-  c.fillRect(94, hy + 30, 4, 11); // burun soyasi
-  if (look.beard) {
-    c.fillStyle = look.hair + 'aa';
-    c.fillRect(70, hy + 42, 52, 20);
-    c.fillStyle = look.skin;
-    c.fillRect(90, hy + 46, 12, 4);
-  }
+  const dark = shade(look.skin, 0.72);
   const oval = (x: number, y: number, rx: number, ry: number, col: string) => {
     c.fillStyle = col;
     c.beginPath();
     c.ellipse(x, y, rx, ry, 0, 0, 7);
     c.fill();
   };
-  for (const x of [87.5, 104.5]) {
-    oval(x, hy + 28.6, 4.6, 3.1, shade(look.skin, 0.7)); // qovoq soyasi
-    oval(x, hy + 29, 3.9, 2.2, '#f4f4f2');
-    oval(x, hy + 29, 1.9, 2.1, '#2a1a10');
+  const line = (pts: number[], w: number, col: string) => {
+    c.strokeStyle = col;
+    c.lineWidth = w;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(pts[0], hy + pts[1]);
+    c.quadraticCurveTo(pts[2], hy + pts[3], pts[4], hy + pts[5]);
+    c.stroke();
+  };
+  // iyak osti va yonoq soyasi, lunjda iliq rang
+  const jaw = c.createLinearGradient(0, hy + 44, 0, hy + 64);
+  jaw.addColorStop(0, look.skin + '00');
+  jaw.addColorStop(1, dark);
+  c.fillStyle = jaw;
+  c.fillRect(0, hy + 44, 128, 20);
+  oval(80, hy + 38, 5, 4, '#d0503018');
+  oval(112, hy + 38, 5, 4, '#d0503018');
+  if (look.style === 3) {
+    c.fillStyle = look.hair + '66'; // qirilgan soch izi
+    c.fillRect(0, hy, 128, 13);
+    c.fillRect(0, hy, 66, 34);
   }
-  c.fillStyle = look.hair;
-  c.fillRect(81, hy + 21, 11, 3);
-  c.fillRect(100, hy + 21, 11, 3);
-  c.fillStyle = '#8d4a3c';
-  c.fillRect(90, hy + 46, 12, 3);
+  if (look.beard < 2) {
+    // 0 = qalin soqol, 1 = oldirilmagan
+    const b = look.hair + (look.beard ? '3c' : 'c0');
+    c.fillStyle = b;
+    c.beginPath();
+    c.moveTo(68, hy + 28);
+    c.quadraticCurveTo(76, hy + 44, 85, hy + 43);
+    c.quadraticCurveTo(96, hy + 40, 107, hy + 43);
+    c.quadraticCurveTo(116, hy + 44, 124, hy + 28);
+    c.lineTo(124, hy + 64);
+    c.lineTo(68, hy + 64);
+    c.fill();
+    oval(96, hy + 47.5, 7, 2.8, look.skin);
+  }
+  for (const x of [87.5, 104.5]) {
+    oval(x, hy + 28.4, 5, 3.4, shade(look.skin, 0.8)); // ko'z chuqurchasi
+    oval(x, hy + 29, 3.8, 2.1, '#f1f1ee');
+    oval(x, hy + 29, 1.8, 2, '#2a1a10');
+    oval(x + 0.6, hy + 28.3, 0.5, 0.5, '#ffffff');
+    line([x - 4, 28.8, x, 26, x + 4, 28.8], 0.9, '#1d120c'); // qovoq chizig'i
+    const out = x < 96 ? -1 : 1;
+    line([x - out * 4.5, 23.6, x + out * 1, 21.4, x + out * 5.5, 23.8], [1.6, 2.2, 2.8][look.brow], look.hair);
+  }
+  oval(96, hy + 40.5, 4, 1.3, dark); // burun osti
+  line([90.5, 46.6, 96, 48, 101.5, 46.6], 1.5, '#7e3f35');
+  line([92.5, 48.6, 96, 49.6, 99.5, 48.6], 1.4, '#b06a5a');
   fill([A.skin[0] - 4, A.skin[1] - 4, 28, 28], look.skin);
   fill([A.hair[0] - 4, A.hair[1] - 4, 28, 28], look.hair);
   fill([A.shoe[0] - 4, A.shoe[1] - 4, 28, 28], look.shoe);

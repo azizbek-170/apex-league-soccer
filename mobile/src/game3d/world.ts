@@ -6,13 +6,16 @@ import { H, W } from '@/game/core';
 import { BONE, BONES, HAIR_SCALE, type Item, lookFor, makeAtlas, makeBody, makeSkeleton, paintCell, skinned, writeBones } from './body';
 import { type Kits, REF_KIT } from './kits';
 import { ACT, type Frame, STRIDE } from './frame';
-import { applyPose, DUR, POSE_N, poseOf } from './pose';
+import { applyPose, DUR, P, POSE_N, poseOf } from './pose';
+import { Quality, TIERS } from './quality';
 import { makeStadium, SKIES, type Sky, type Stadium } from './stadium';
 
 export type Actor = { team: 0 | 1; number: number; name: string; isGK: boolean };
 export type Shot =
   | { kind: 'play'; lead: number }
   | { kind: 'hero'; idx: number }
+  /** Penalti: tepuvchi orqasidan darvozaga. */
+  | { kind: 'pen'; goalX: number; mark: boolean }
   | { kind: 'intro'; t: number }
   | { kind: 'replay'; goalX: number; angle: number };
 
@@ -71,20 +74,18 @@ type Body = {
   actT: number;
   left: number;
   v: number;
+  /** yonga yurish, burilishdagi og'ish, boshning burilishi */
+  lat: number;
+  bank: number;
+  gaze: number;
   /** oldingi pozadan silliq o'tish */
   from: Float32Array;
   cur: Float32Array;
   blend: number;
 };
 
-/** Sifat pog'onalari: 0 = eng yengil. */
-const TIERS = [
-  { ratio: 0.6, shadows: false },
-  { ratio: 0.8, shadows: true },
-  { ratio: 1, shadows: true },
-  { ratio: 1.35, shadows: true },
-  { ratio: 1.8, shadows: true },
-];
+/** Har futbolchining bo'yi va gavdasi sal boshqacha (ismga bog'liq). */
+const setBuild = (root: THREE.Group, it: Item) => root.scale.set(it.look.tall * it.look.wide, it.look.tall, it.look.tall * it.look.wide);
 
 export class World {
   readonly renderer: THREE.WebGLRenderer;
@@ -104,9 +105,10 @@ export class World {
   private eye = new THREE.Vector3();
   private lastBall = new THREE.Vector3();
   private shot = '';
-  private tier = 3;
-  private slow = 0;
-  private fast = 0;
+  readonly quality = new Quality();
+  /** Eng yengil sifatda soya o'rniga oddiy dog'lar. */
+  private blobs: THREE.InstancedMesh;
+  private blobAt = new THREE.Matrix4();
   private time = 0;
   private tmp = new THREE.Vector3();
   private axis = new THREE.Vector3();
@@ -116,7 +118,7 @@ export class World {
   private ref = { x: 6, z: 6, vx: 0, vz: 0, lx: 0, lv: 0 };
   private all: Float32Array;
 
-  constructor(canvas: HTMLCanvasElement, players: Actor[], private kits: Kits, sky: Sky) {
+  constructor(canvas: HTMLCanvasElement, players: Actor[], private kits: Kits, sky: Sky, graphics: 0 | 1 | 2) {
     // hakam va yon hakam ham o'sha chizish buyrug'ida chiqadi (atlasda 24 ta joy bor)
     const actors: Actor[] = [...players, { team: 0, number: 0, name: 'Referee', isGK: false }, { team: 0, number: 0, name: 'Linesman', isGK: false }];
     const light = SKIES[sky];
@@ -136,7 +138,7 @@ export class World {
     this.boneTex = new THREE.DataTexture(this.boneData, BONES * 3, N, THREE.RGBAFormat, THREE.FloatType);
     this.all = new Float32Array(N * STRIDE);
     const items = actors.map((a) => this.item(a));
-    this.atlas = makeAtlas(items);
+    this.atlas = makeAtlas(items, graphics === 1 ? 1 : 1.5);
     const geo = makeBody();
     geo.setAttribute('aWho', new THREE.InstancedBufferAttribute(Float32Array.from(actors.keys()), 1));
     geo.instanceCount = N;
@@ -149,8 +151,9 @@ export class World {
       const bones = makeSkeleton(items[i].look.style);
       const root = new THREE.Group();
       root.add(bones[0]);
+      setBuild(root, items[i]);
       this.bodies.push({
-        root, bones, actor, yaw: actor.team === 0 ? Math.PI / 2 : -Math.PI / 2, phase: i * 0.37, act: 0, actT: 0, left: 0, v: 0,
+        root, bones, actor, yaw: actor.team === 0 ? Math.PI / 2 : -Math.PI / 2, phase: i * 0.37, act: 0, actT: 0, left: 0, v: 0, lat: 0, bank: 0, gaze: 0,
         from: new Float32Array(POSE_N), cur: new Float32Array(POSE_N), blend: 1,
       });
     });
@@ -164,12 +167,20 @@ export class World {
       scene.add(m);
       return m;
     };
+    const spot = new THREE.CircleGeometry(0.42, 12);
+    spot.rotateX(-Math.PI / 2);
+    this.blobs = new THREE.InstancedMesh(spot, new THREE.MeshBasicMaterial({ color: '#04140a', transparent: true, opacity: 0.32, depthWrite: false }), N);
+    this.blobs.renderOrder = -5;
+    this.blobs.frustumCulled = false;
+    scene.add(this.blobs);
     this.ballShadow = flat(new THREE.CircleGeometry(0.17, 14), '#04140a', 0.5, -4);
     this.ring = flat(new THREE.RingGeometry(0.52, 0.68, 28), '#3df5a0', 0.95, -6);
     this.land = flat(new THREE.RingGeometry(0.75, 0.95, 28), '#ffffff', 0.7, -6);
     this.arrow = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.26, 4), new THREE.MeshBasicMaterial({ color: '#3df5a0' }));
     this.arrow.rotation.x = Math.PI;
     scene.add(this.arrow);
+    this.quality.choose(graphics);
+    this.applyQuality();
     if (sky === 'rain') {
       const n = 500;
       const pos = new Float32Array(n * 6);
@@ -199,6 +210,7 @@ export class World {
     this.atlas.needsUpdate = true;
     this.bodies[i].actor = { ...a };
     this.bodies[i].bones[BONE.hair].scale.setScalar(HAIR_SCALE[it.look.style]);
+    setBuild(this.bodies[i].root, it);
   }
 
   /** Hakam to'pdan sal orqada yuradi, yon hakam uzoq chiziq bo'ylab. */
@@ -240,57 +252,37 @@ export class World {
   }
 
   private ratio() {
-    return Math.min(TIERS[this.tier].ratio, window.devicePixelRatio || 1);
-  }
-
-  get quality() {
-    return this.tier;
+    return Math.min(TIERS[this.quality.tier].ratio, window.devicePixelRatio || 1);
   }
 
   /** O'rtacha kadr vaqti bo'yicha sifatni pasaytiradi yoki (ehtiyotkor) oshiradi. */
   adapt(avgMs: number, workMs: number) {
-    if (this.fixed) return;
-    if (this.warm > 0) {
-      this.warm--; // yuklanish paytidagi qotishlar sifatga ta'sir qilmasin
-      return;
-    }
-    if (avgMs > 24) {
-      this.fast = 0;
-      if (++this.slow >= 2 && this.tier > 0) this.setTier(this.tier - 1);
-    } else if (avgMs < 17.5 && workMs < 8) {
-      this.slow = 0;
-      if (++this.fast >= this.wait && this.tier < TIERS.length - 1) this.setTier(this.tier + 1);
-    } else this.slow = this.fast = 0;
+    if (this.quality.second(avgMs, workMs)) this.applyQuality();
   }
 
-  /** Oshirishdan oldin kutiladigan soniyalar: har tushishda uzayadi, sifat sakrab turmaydi. */
-  private wait = 12;
-  private warm = 4;
-  private fixed = false;
-  /** Foydalanuvchi tanlovi: 0 avtomatik, 1 yengil, 2 yuqori. */
-  setGraphics(g: 0 | 1 | 2) {
-    this.fixed = g > 0;
-    if (g) this.setTier(g === 1 ? 1 : TIERS.length - 1);
-  }
-  private setTier(t: number) {
-    if (t < this.tier) this.wait = Math.min(120, this.wait * 2.5);
-    this.tier = t;
-    this.slow = this.fast = 0;
+  private applyQuality() {
+    const t = TIERS[this.quality.tier];
     this.renderer.setPixelRatio(this.ratio());
-    this.shadows.visible = TIERS[t].shadows;
+    this.shadows.visible = t.shadows;
+    this.blobs.visible = !t.shadows;
+    this.stadium.setFans(t.fans);
   }
 
   /** Kadrni sahnaga qo'yadi va chizadi. dt: animatsiya vaqti (takrorda sekinroq). */
   draw(f: Frame, dt: number, shot: Shot, excited: boolean) {
     this.time += dt;
     this.officials(f, dt);
-    for (let i = 0; i < this.bodies.length; i++) this.pose(this.bodies[i], this.all, i * STRIDE, dt, i === f.scorer ? f.celeb : (f.celeb + i) % 2 ? 1 : 5);
+    for (let i = 0; i < this.bodies.length; i++) this.pose(this.bodies[i], this.all, i * STRIDE, dt, f.ball, i === f.scorer ? f.celeb : (f.celeb + i) % 2 ? 1 : 5);
     this.moveCamera(f, dt, shot);
     this.bodies.forEach((b, i) => writeBones(b.bones, this.boneData, i * BONES * 12, !this.blocks(b, i, shot)));
     this.boneTex.needsUpdate = true;
+    if (this.blobs.visible) {
+      this.bodies.forEach((b, i) => this.blobs.setMatrixAt(i, this.blobAt.makeTranslation(b.root.position.x, 0.012, b.root.position.z)));
+      this.blobs.instanceMatrix.needsUpdate = true;
+    }
     this.placeBall(f);
 
-    const marks = shot.kind === 'play' && f.controlled >= 0;
+    const marks = (shot.kind === 'play' || (shot.kind === 'pen' && shot.mark)) && f.controlled >= 0;
     this.ring.visible = this.arrow.visible = marks;
     if (marks) {
       const x = f.p[f.controlled * STRIDE];
@@ -304,14 +296,14 @@ export class World {
 
     if (this.rain) {
       this.rain.position.set(this.look.x, -((this.time * 16) % 7), this.look.z + 6);
-      this.rain.visible = this.tier > 0;
+      this.rain.visible = this.quality.tier > 0;
     }
     this.stadium.near.visible = shot.kind !== 'play';
     this.stadium.tick(this.time, excited);
     this.renderer.render(this.scene, this.camera);
   }
 
-  private pose(b: Body, p: Float32Array, o: number, dt: number, celeb: number) {
+  private pose(b: Body, p: Float32Array, o: number, dt: number, ball: Frame['ball'], celeb: number) {
     const v = Math.hypot(p[o + 2], p[o + 3]);
     b.v += (v - b.v) * (1 - Math.exp(-14 * dt));
     const act = p[o + 6];
@@ -324,13 +316,30 @@ export class World {
     b.left = p[o + 7];
     b.actT += dt;
     b.blend = Math.min(1, b.blend + dt / 0.11);
-    b.phase = (b.phase + (dt * b.v) / (1.25 + 0.38 * b.v)) % 1;
+    // yurish yo'nalishi gavdaga nisbatan: oldinga, orqaga yoki yonga
+    const sn = Math.sin(b.yaw);
+    const cs = Math.cos(b.yaw);
+    const ahead = p[o + 2] * sn + p[o + 3] * cs;
+    const left = p[o + 2] * cs - p[o + 3] * sn;
+    const back = ahead < -0.4 && -ahead > Math.abs(left) * 0.5 ? -1 : 1;
+    const ease = 1 - Math.exp(-8 * dt);
+    b.lat += ((v > 0.6 ? clamp((left / v) * 1.3, -1, 1) : 0) * back - b.lat) * ease;
+    b.phase = (b.phase + 1 + (back * dt * b.v) / (1.25 + 0.38 * b.v)) % 1;
     const yaw = Math.atan2(p[o + 4], p[o + 5]);
+    const was = b.yaw;
     b.yaw = lerpAngle(b.yaw, yaw, 1 - Math.exp(-13 * dt));
+    // burilishda gavda ichkariga og'adi, bosh to'pni kuzatadi
+    if (dt > 0) b.bank += (clamp((lerpAngle(was, b.yaw, 1) - was) / dt * b.v * -0.011, -0.3, 0.3) - b.bank) * ease;
+    const toBall = lerpAngle(b.yaw, Math.atan2(ball[0] - p[o], ball[2] - p[o + 1]), 1) - b.yaw;
+    b.gaze += ((Math.abs(toBall) < 2 ? clamp(toBall, -1, 1) : 0) - b.gaze) * ease * 0.7;
     // darvozabon qaysi yelkasiga yiqiladi: maydondagi yo'nalish -> modelning chap/o'ng tomoni
     const side = p[o + 8] * -Math.sin(b.yaw) >= 0 ? 1 : -1;
     const t = DUR[act] ? Math.min(1, b.actT / DUR[act]) : 0;
-    poseOf(b.cur, act, t, b.phase, b.v, this.time + b.actor.number, side, b.actor.isGK, celeb);
+    poseOf(b.cur, act, t, b.phase, b.v, this.time + b.actor.number, side, b.actor.isGK, celeb, b.lat);
+    if (act === ACT.none) {
+      b.cur[P.rz] += b.bank;
+      b.cur[P.headY] = b.gaze;
+    }
     if (b.blend < 1) for (let i = 0; i < POSE_N; i++) b.cur[i] = b.from[i] + (b.cur[i] - b.from[i]) * b.blend;
     applyPose(b.cur, b.bones);
     b.root.position.set(p[o], 0, p[o + 1]);
@@ -340,7 +349,7 @@ export class World {
 
   /** Yaqin plandagi kamera bilan qahramon orasiga tushib qolgan futbolchi ko'rsatilmaydi. */
   private blocks(b: Body, i: number, shot: Shot) {
-    if (shot.kind === 'play' || (shot.kind === 'hero' && shot.idx === i)) return false;
+    if (shot.kind === 'play' || shot.kind === 'pen' || (shot.kind === 'hero' && shot.idx === i)) return false;
     const p = b.root.position;
     const d = Math.hypot(p.x - this.eye.x, p.z - this.eye.z);
     if (shot.kind === 'intro') return false;
@@ -378,6 +387,10 @@ export class World {
       const z = clamp(bz, -W / 2 + 9, W / 2 - 6);
       look.set(x, 0.6, z - 3.6); // tepada tribuna ko'rinib tursin
       eye.set(x, CAM_UP, z + CAM_BACK);
+    } else if (shot.kind === 'pen') {
+      const s = Math.sign(shot.goalX);
+      look.set(shot.goalX, 0.1, 0);
+      eye.set(shot.goalX - s * 20.5, 3.6, s * 1.8);
     } else if (shot.kind === 'hero') {
       const o = shot.idx * STRIDE;
       const x = f.p[o];

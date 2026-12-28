@@ -108,6 +108,7 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
       kickoff: t('kickoff'), half: t('half'), corner: t('corner'), throwIn: t('throwIn'), goalKick: t('goalKick'), freeKick: t('freeKick'), penalty: t('penalty'), offside: t('offside'),
       yellowCard: t('yellowCard'), redCard: t('redCard'), resumed: t('resumed'), sound: t('sound'), on: t('on'), off: t('off'), woodwork: t('woodwork'),
       keeperSave: t('keeperSave'), goal: t('goal'), replay: t('replay'), hint: t('goalsHint'), pause: t('pause'), resume: t('resume'), quit: t('quit'),
+      shootout: t('shootout'), penAim: t('penAim'), penDive: t('penDive'),
       btnShoot: t('btnShoot'), btnPass: t('btnPass'), btnLob: t('btnLob'), btnTackle: t('btnTackle'), btnPress: t('btnPress'), btnSwitch: t('btnSwitch'), btnSkill: t('btnSkill'),
       shotsN: t('shotsN'), onTarget: t('onTarget'), possessionN: t('possessionN'), cornersN: t('cornersN'), foulsN: t('foulsN'), offsidesN: t('offsidesN'),
       subs: t('subs'), subsLeft: t('subsLeft'), help: t('help'), helpRun: t('helpRun'), helpAttack: t('helpAttack'), helpDefend: t('helpDefend'),
@@ -135,6 +136,7 @@ function MatchWorld({ teams, onFail }: { teams: Teams; onFail: () => void }) {
         graphics={teams.prefs.graphics}
         padScale={teams.prefs.pad}
         sky={skyOf(teams.key)}
+        cup={teams.mode === 'cup'}
         help={!teams.prefs.helpSeen}
         onHelpSeen={async () => {
           savePrefs({ helpSeen: true });
@@ -181,19 +183,20 @@ function ResultView({ score: [gf, ga], match, summary }: { score: [number, numbe
   const { t } = useI18n();
   const [result, setResult] = useState<MatchReward | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const pens = summary?.pens ?? match.pens;
   const submit = useCallback(async () => {
     setSubmitError(null);
     if (match.mode === 'training') return void clearMatch(match.mode);
     try {
       // server qabul qilguncha hisob telefonda turadi; kalit bir xil, shuning uchun ikki marta yozilmaydi
-      await saveMatch({ ...match, score: [gf, ga], state: null });
-      setResult(await api.submitMatch(gf, ga, match.mode, match.key));
+      await saveMatch({ ...match, score: [gf, ga], state: null, pens });
+      setResult(await api.submitMatch(gf, ga, match.mode, match.key, pens));
       clearMatch(match.mode);
     } catch (e) {
       if (e instanceof ApiError && e.status >= 400 && e.status < 500) clearMatch(match.mode);
       setSubmitError(t(errorKey(e)));
     }
-  }, [gf, ga, match, t]);
+  }, [gf, ga, pens, match, t]);
   const sent = useRef(false);
   useEffect(() => {
     if (sent.current) return; // natija faqat bir marta yuboriladi

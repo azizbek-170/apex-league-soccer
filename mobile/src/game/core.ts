@@ -91,6 +91,8 @@ export type GameEvent =
   | { type: 'offside'; team: Team }
   | { type: 'foul'; team: Team }
   | { type: 'card'; red: boolean; team: Team; name: string }
+  | { type: 'pens' }
+  | { type: 'pen'; team: Team; scored: boolean }
   | { type: 'set'; kind: SetPieceKind; team: Team };
 
 export type Button = 'a' | 'b' | 'c';
@@ -100,7 +102,24 @@ export type TeamStats = { shots: number; onTarget: number; corners: number; foul
 export type LogEntry = { min: number; team: Team; name: string; kind: 'goal' | 'yellow' | 'red' };
 export type Level = 0 | 1 | 2;
 
+/** Kubokdagi penaltilar seriyasi. marks: 1 = gol, 0 = kirmadi. */
+export type Pens = {
+  marks: [number[], number[]];
+  turn: Team;
+  /** Zarbadan keyingi vaqt va keyingi zarbagacha kutish. */
+  live: number;
+  wait: number;
+  scored: boolean;
+  /** Seriya boshlangandagi hisob, bayonnoma uzunligi va statistika: penaltilar ularga qo'shilmaydi. */
+  score: [number, number];
+  log: number;
+  stats: [TeamStats, TeamStats];
+};
+
 export type GameState = {
+  /** Durang bo'lsa penaltilar seriyasi o'ynaladi. */
+  cup: boolean;
+  pens: Pens | null;
   /** O'yin vaqti necha barobar tez yuradi: 1 = 3 daqiqalik o'yin. */
   pace: number;
   /** Raqib darajasi: 0 oson, 1 o'rta, 2 qiyin. */

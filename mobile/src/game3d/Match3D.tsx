@@ -5,23 +5,25 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { Player } from '@/api/types';
-import { attackingButtons, CHARGE_TIME, createGame, type GameState, type Input, MAX_SUBS, minuteOf, step, substitute } from '@/game/engine';
+import { attackingButtons, CHARGE_TIME, createGame, type GameState, type Input, MAX_SUBS, minuteOf, H, step, substitute } from '@/game/engine';
 
 import { capture, flipOf, type Frame, Recorder, STRIDE } from './frame';
 import { type Kits, pickKits } from './kits';
+import { HALF_MS } from './quality';
 import { Sound } from './sound';
 import type { Sky } from './stadium';
 import { type Shot, World } from './world';
 
 export type Match3DText = Record<
   'kickoff' | 'half' | 'corner' | 'throwIn' | 'goalKick' | 'freeKick' | 'penalty' | 'offside' | 'yellowCard' | 'redCard' | 'resumed' | 'sound' | 'on' | 'off' | 'woodwork' | 'keeperSave' | 'goal' | 'replay' | 'hint' | 'pause' | 'resume' | 'quit' |
+  'shootout' | 'penAim' | 'penDive' |
   'btnShoot' | 'btnPass' | 'btnLob' | 'btnTackle' | 'btnPress' | 'btnSwitch' | 'btnSkill' |
   'shotsN' | 'onTarget' | 'possessionN' | 'cornersN' | 'foulsN' | 'offsidesN' | 'subs' | 'subsLeft' | 'help' | 'helpRun' | 'helpAttack' | 'helpDefend' | 'helpSkill' | 'gotIt',
   string
 >;
 export type Perf = { fps: number; worst: number; step: number; draw: number; tier: number; calls: number; tris: number; w: number; h: number; dpr: number };
 
-export type Summary = Pick<GameState, 'stats' | 'log'>;
+export type Summary = Pick<GameState, 'stats' | 'log'> & { pens?: [number, number] };
 
 type Props = {
   home: Player[];
@@ -36,6 +38,8 @@ type Props = {
   minutes: number;
   level: 0 | 1 | 2;
   sky: Sky;
+  /** Kubok: durang bo'lsa penaltilar seriyasi. */
+  cup: boolean;
   graphics: 0 | 1 | 2;
   /** Tugmalar o'lchami: 0.85, 1 yoki 1.2. */
   padScale: number;
@@ -75,6 +79,8 @@ const REPLAY_AFTER = 0.9;
 const REPLAY_SPEED = 0.6;
 const INTRO = 4.5;
 
+const count = (m: number[]) => m.reduce((s, v) => s + v, 0);
+
 export default function Match3D(props: Props) {
   const { text, inset } = props;
   const PAD = padOf(props.padScale);
@@ -103,7 +109,7 @@ export default function Match3D(props: Props) {
   const propsRef = useRef(props);
   propsRef.current = props;
 
-  const [hud, setHud] = useState({ a: 0, b: 0, min: 0, attack: true });
+  const [hud, setHud] = useState({ a: 0, b: 0, min: 0, attack: true, pens: null as [number[], number[]] | null });
   const [toast, setToast] = useState<{ text: string; card?: string } | null>(null);
   const [sound, setSound] = useState(props.sound);
   const [goal, setGoal] = useState<{ scorer: string; mine: boolean } | null>(null);
@@ -121,7 +127,7 @@ export default function Match3D(props: Props) {
   useEffect(() => {
     const cv = canvasRef.current!;
     const p0 = propsRef.current;
-    let g = createGame(p0.home, p0.homeFormation, p0.away, p0.awayFormation, false, { minutes: p0.minutes, level: p0.level });
+    let g = createGame(p0.home, p0.homeFormation, p0.away, p0.awayFormation, false, { minutes: p0.minutes, level: p0.level, cup: p0.cup });
     if (p0.saved) {
       try {
         const old = JSON.parse(p0.saved) as GameState;
@@ -134,8 +140,7 @@ export default function Match3D(props: Props) {
     gameRef.current = g;
     let world: World;
     try {
-      world = new World(cv, g.players, kits, p0.sky);
-      world.setGraphics(p0.graphics);
+      world = new World(cv, g.players, kits, p0.sky, p0.graphics);
       worldRef.current = world;
     } catch (e) {
       p0.onFail(String(e));
@@ -184,6 +189,8 @@ export default function Match3D(props: Props) {
     let lead = 0;
     let saveT = 0;
     let toastHold = 0;
+    let penHold = 0;
+    let penX = 0;
     // o'lchov
     let n = 0;
     let sum = 0;
@@ -196,6 +203,7 @@ export default function Match3D(props: Props) {
       raf = requestAnimationFrame(loop);
       // rAF vaqti ba'zan performance.now() dan orqada bo'ladi: manfiy qadam futbolchilarni NaN qilib yuborardi
       const raw = Math.max(0, now - last);
+      if (ready && world.quality.half && raw < HALF_MS - 5) return; // 30 FPS rejimi: oraliq kadr o'tkaziladi
       last = now;
       if (ready) audio.quiet(pausedRef.current || document.hidden);
       if ((pausedRef.current && ready) || (g.finished && ready)) return;
@@ -239,7 +247,14 @@ export default function Match3D(props: Props) {
       } else {
         const q = pad.current;
         const m = flipOf(g);
-        const input: Input = { jx: m * q.y, jy: -m * q.x, run: q.run, d: q.tap.d || q.held.d, a: q.tap.a || q.held.a, b: q.tap.b || q.held.b, c: q.tap.c || q.held.c };
+        // penaltida kamera tepuvchi orqasida: joystik darvozaga qarab ishlaydi
+        if (g.set?.kind === 'penalty' && (g.pens || g.set.ready)) {
+          penHold = 1.1;
+          penX = m * Math.sign(H / 2 - g.set.y) * (H / 2);
+        } else penHold = g.pens?.wait ? 1 : g.phase === 'goal' ? 0 : penHold - dt;
+        const pen = penHold > 0;
+        const s = m * Math.sign(penX);
+        const input: Input = { jx: pen ? s * q.x : m * q.y, jy: pen ? s * q.y : -m * q.x, run: q.run, d: q.tap.d || q.held.d, a: q.tap.a || q.held.a, b: q.tap.b || q.held.b, c: q.tap.c || q.held.c };
         q.tap.a = q.tap.b = q.tap.c = q.tap.d = false;
         const wasGoal = g.phase === 'goal';
         const k = Math.max(1, Math.ceil(dt / 0.0125));
@@ -285,9 +300,19 @@ export default function Match3D(props: Props) {
             say(P.text.keeperSave);
             audio.save();
             audio.roar(0.4);
+          } else if (ev.type === 'pens') {
+            audio.whistle(0.3, 0.9);
+            toastHold = now + 2500;
+            say(P.text.shootout);
+          } else if (ev.type === 'pen') {
+            if (ev.scored) audio.net();
+            audio.roar(ev.scored === (ev.team === 0) ? 1 : 0.4);
+            if (ev.scored) say(P.text.goal);
+            P.onBuzz(ev.scored ? 'goal' : 'heavy');
           } else if (ev.type === 'full') {
             audio.whistle(0.3, 0.3, 0.9);
-            P.onFinish(g.score[0], g.score[1], { stats: g.stats, log: g.log });
+            const [a, b] = g.pens?.marks ?? [];
+            P.onFinish(g.score[0], g.score[1], { stats: g.stats, log: g.log, pens: a && b ? [count(a), count(b)] : undefined });
           }
         }
         audio.crowdAt(Math.max(0, Math.abs(g.ball.y - 52.5) - 20) / 32, dt);
@@ -304,23 +329,24 @@ export default function Match3D(props: Props) {
         lead += (Math.max(-5, Math.min(5, -flipOf(g) * g.ball.vy * 0.32)) - lead) * (1 - Math.exp(-3 * dt));
         shot = play ? { kind: 'replay', goalX, angle }
           : g.phase === 'goal' && g.phaseT > 1 && g.scorer != null ? { kind: 'hero', idx: g.scorer }
+          : penHold > 0 && penX ? { kind: 'pen', goalX: penX, mark: g.pens?.turn === 1 }
           : { kind: 'play', lead };
       }
       const t1 = performance.now();
-      world.draw(frame, animDt, shot, g.phase === 'goal' || !!play);
+      world.draw(frame, animDt, shot, g.phase === 'goal' || !!play || !!(g.pens && g.pens.wait > 0 && g.pens.scored === (g.pens.turn === 0)));
       const t2 = performance.now();
 
       // yozuvlar: faqat o'zgarganda React'ga beriladi
       const attack = attackingButtons(g);
       const min = minuteOf(g);
-      const sig = `${g.score[0]}:${g.score[1]}:${min}:${attack}`;
+      const sig = `${g.score[0]}:${g.score[1]}:${min}:${attack}:${g.pens?.marks.join('|')}`;
       if (sig !== lastHud) {
         lastHud = sig;
-        setHud({ a: g.score[0], b: g.score[1], min, attack });
+        setHud({ a: g.score[0], b: g.score[1], min, attack, pens: g.pens && [[...g.pens.marks[0]], [...g.pens.marks[1]]] });
       }
       const tag = tagRef.current!;
       const me = g.players[g.controlled];
-      if (shot.kind === 'play' && me) {
+      if ((shot.kind === 'play' || shot.kind === 'pen') && me) {
         const o = me.idx * STRIDE;
         const [u, v] = world.screen(frame.p[o], 2.5, frame.p[o + 1]);
         tag.style.transform = `translate(${u * window.innerWidth}px,${v * window.innerHeight}px) translate(-50%,-100%)`;
@@ -358,7 +384,7 @@ export default function Match3D(props: Props) {
           const info = world.renderer.info.render;
           propsRef.current.onPerf({
             fps: Math.round((n * 1000) / sum), worst: Math.round(worst), step: +(stepMs / n).toFixed(1), draw: +(drawMs / n).toFixed(1),
-            tier: world.quality, calls: info.calls, tris: info.triangles, w: cv.width, h: cv.height, dpr: window.devicePixelRatio,
+            tier: world.quality.tier, calls: info.calls, tris: info.triangles, w: cv.width, h: cv.height, dpr: window.devicePixelRatio,
           });
         }
         n = sum = worst = stepMs = drawMs = 0;
@@ -454,7 +480,7 @@ export default function Match3D(props: Props) {
     }
   };
 
-  const labels: Record<Btn, string> = hud.attack
+  const labels: Record<Btn, string> = hud.pens ? { a: hud.attack ? text.btnShoot : '', b: '', c: '', d: '' } : hud.attack
     ? { a: text.btnShoot, b: text.btnPass, c: text.btnLob, d: text.btnSkill }
     : { a: text.btnTackle, b: text.btnPress, c: text.btnSwitch, d: '' };
   const controls = !replay && !goal && !intro;
@@ -513,7 +539,20 @@ export default function Match3D(props: Props) {
           {toast.card && <i style={{ display: 'inline-block', width: 12, height: 17, borderRadius: 2, background: toast.card, marginRight: 8, verticalAlign: -3 }} />}
           {toast.text}
         </div>}
-      {hint && controls && <div style={S.hint}>{text.hint}</div>}
+      {(hint || hud.pens) && controls && <div style={hud.pens ? { ...S.hint, bottom: 'auto', top: 84 } : S.hint}>{hud.pens ? (hud.attack ? text.penAim : text.penDive) : text.hint}</div>}
+      {hud.pens && (
+        <div style={{ ...S.pens, left: inset.left + 66 }}>
+          {hud.pens.map((marks, team) => (
+            <div key={team} style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+              <i style={{ width: 5, height: 14, background: (team ? kits.away : kits.home).shirt, marginRight: 3 }} />
+              {Array.from({ length: Math.max(5, marks.length) }, (_, i) => (
+                <i key={i} style={{ width: 12, height: 12, borderRadius: 6, border: '1.5px solid #ffffff99', background: marks[i] == null ? 'transparent' : marks[i] ? '#3df5a0' : '#ff5a6a' }} />
+              ))}
+              <b style={{ marginLeft: 4 }}>{count(marks)}</b>
+            </div>
+          ))}
+        </div>
+      )}
       {goal && (
         <div style={S.goal} className="als-pop">
           <b style={{ fontSize: 54, lineHeight: 1, color: goal.mine ? '#3df5a0' : '#ff8a5c' }}>{text.goal}</b>
@@ -619,7 +658,7 @@ export default function Match3D(props: Props) {
   );
 }
 
-function StatsTable({ g, text }: { g: Summary; text: Match3DText }) {
+function StatsTable({ g, text }: { g: Pick<GameState, 'stats'>; text: Match3DText }) {
   const [a, b] = g.stats;
   const all = a.ball + b.ball || 1;
   const pa = Math.round((100 * a.ball) / all);
@@ -691,6 +730,7 @@ const S: Record<string, React.CSSProperties> = {
   clock: { padding: '0 9px', color: '#3df5a0', background: '#00000040' },
   map: { position: 'absolute', top: 8, width: 96, height: 62, borderRadius: 5, pointerEvents: 'none' },
   toast: { position: 'absolute', top: 48, left: '50%', transform: 'translateX(-50%)', padding: '5px 16px', borderRadius: 14, background: '#000a', fontWeight: 800, fontSize: 15, pointerEvents: 'none' },
+  pens: { position: 'absolute', top: 50, display: 'grid', gap: 5, padding: '7px 10px', borderRadius: 8, background: '#0b1224d9', fontSize: 13 },
   hint: { position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)', width: '40%', textAlign: 'center', fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 10, background: '#0009', pointerEvents: 'none' },
   goal: { position: 'absolute', top: 52, left: '50%', transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, textShadow: '0 3px 12px #000', pointerEvents: 'none' },
   replay: { position: 'absolute', bottom: 14, right: 18, padding: '7px 14px', borderRadius: 6, background: '#0b1020cc', fontWeight: 800, fontSize: 13, pointerEvents: 'none' },

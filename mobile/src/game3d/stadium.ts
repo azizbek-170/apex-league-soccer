@@ -237,6 +237,192 @@ function sweep(pts: PathPt[], a: [number, number], b: [number, number], mat: THR
   return new THREE.Mesh(g, mat);
 }
 
+const CLOTH = ['#2a5fd8', '#cfd6e4', '#1c2333', '#30384d', '#a33531', '#c9973a', '#6b7280'];
+const SKIN = ['#f0c6a2', '#dfa980', '#c48a60', '#8f5c39'];
+const FAN_COLS = 16;
+
+/** Muxlislar atlasi: har ustun bitta odam; yuqori qator tinch, pastki qator qo'l ko'targan. */
+function fanTexture(fans: string) {
+  const rnd = seeded(77);
+  const t = canvas(FAN_COLS * 64, 192, (c) => {
+    for (let i = 0; i < FAN_COLS; i++) {
+      const shirt = i < 9 ? fans : CLOTH[i - 9];
+      const skin = SKIN[Math.floor(rnd() * 4)];
+      const hair = ['#1c1410', '#3a2415', '#7a5630', fans][Math.floor(rnd() * 4)];
+      const scarf = i % 4 === 1;
+      for (const up of [0, 1]) {
+        const x = i * 64 + 32;
+        const y = up * 96;
+        const arm = (s: number) => {
+          c.strokeStyle = shirt;
+          c.lineWidth = 8;
+          c.lineCap = 'round';
+          c.beginPath();
+          c.moveTo(x + s * 13, y + 50);
+          c.lineTo(x + s * (up ? 20 : 17), y + (up ? 34 : 68));
+          c.stroke();
+          c.strokeStyle = skin;
+          c.lineWidth = 6;
+          c.beginPath();
+          c.moveTo(x + s * (up ? 20 : 17), y + (up ? 34 : 68));
+          c.lineTo(x + s * (up ? 18 : 8), y + (up ? 12 : 78));
+          c.stroke();
+        };
+        c.fillStyle = shirt;
+        c.beginPath();
+        c.roundRect(x - 15, y + 43, 30, 60, 9);
+        c.fill();
+        c.fillStyle = '#00000030';
+        c.fillRect(x - 15, y + 74, 30, 22);
+        arm(1);
+        arm(-1);
+        c.fillStyle = skin;
+        c.fillRect(x - 4, y + 36, 8, 9);
+        c.beginPath();
+        c.ellipse(x, y + 29, 8.5, 10.5, 0, 0, 7);
+        c.fill();
+        c.fillStyle = hair;
+        c.beginPath();
+        c.ellipse(x, y + 25, 9.5, 8.5, 0, Math.PI, 0);
+        c.fill();
+        c.fillStyle = '#2a1a10';
+        c.fillRect(x - 4.5, y + 28, 2.5, 2.5);
+        c.fillRect(x + 2, y + 28, 2.5, 2.5);
+        if (up) {
+          c.beginPath();
+          c.ellipse(x, y + 35, 2.8, 2.4, 0, 0, 7); // ochiq og'iz
+          c.fill();
+        }
+        if (scarf) {
+          c.fillStyle = fans;
+          c.fillRect(up ? x - 24 : x - 10, y + (up ? 6 : 39), up ? 48 : 20, 8);
+          c.fillStyle = '#f2f4f8';
+          for (let k = 0; k < 3; k++) c.fillRect((up ? x - 20 : x - 8) + k * (up ? 16 : 7), y + (up ? 6 : 39), up ? 7 : 3, 8);
+        }
+      }
+    }
+  });
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
+function flagTexture(fans: string) {
+  return canvas(256, 256, (c) => {
+    c.fillStyle = '#c9ced8';
+    c.fillRect(0, 0, 6, 256);
+    c.fillStyle = fans;
+    c.fillRect(6, 6, 250, 150);
+    c.fillStyle = '#f2f4f8';
+    c.fillRect(6, 56, 250, 50);
+  });
+}
+
+/** Bo'sh o'rindiqlar (hajmli muxlislar orqasida ko'rinadi). */
+function seatTexture(aniso: number) {
+  const t = canvas(1024, 512, (c) => {
+    const rh = 512 / 14;
+    for (let j = 0; j < 14; j++) {
+      c.fillStyle = '#121826';
+      c.fillRect(0, j * rh, 1024, rh);
+      c.fillStyle = '#2b3654';
+      c.fillRect(0, (j + 0.84) * rh, 1024, rh * 0.16);
+      c.fillStyle = '#1f3a78';
+      for (let i = 0; i < 40; i++) c.fillRect(i * 25.6 + 4, (j + 0.34) * rh, 18, rh * 0.42);
+    }
+  });
+  t.anisotropy = aniso;
+  return t;
+}
+
+/** Hajmli muxlislar: bitta chizish buyrug'i, harakat videokartada hisoblanadi. */
+function fanMesh(pts: PathPt[], fans: string, tint: THREE.Color, joy: { value: number }, clock: { value: number }) {
+  const rnd = seeded(9);
+  const at: number[] = [];
+  const who: number[] = [];
+  const flagAt: number[] = [];
+  const flagWho: number[] = [];
+  const total = pts[pts.length - 1].d;
+  const ROWS = 10;
+  for (let r = 0; r < ROWS; r++) {
+    const k = (r + 0.45) / ROWS;
+    const out = 0.2 + 13.8 * k;
+    const y = 1.5 + 7.5 * k;
+    let seg = 1;
+    for (let d = rnd() * 0.5; d < total; d += 0.82 + rnd() * 0.16) {
+      while (seg < pts.length - 1 && pts[seg].d < d) seg++;
+      const a = pts[seg - 1];
+      const b = pts[seg];
+      const t = (d - a.d) / (b.d - a.d || 1);
+      const mix = (p: number, q: number) => p + (q - p) * t;
+      const x = mix(a.x, b.x) + mix(a.nx, b.nx) * out;
+      const z = mix(a.z, b.z) + mix(a.nz, b.nz) * out;
+      if (rnd() < 0.012) {
+        flagAt.push(x, y + 0.7, z);
+        flagWho.push(0, rnd() * 6.28, 0.9);
+      }
+      if (rnd() < 0.09) continue; // bo'sh o'rindiq
+      at.push(x, y, z);
+      who.push(Math.floor(rnd() * FAN_COLS), rnd() * 6.28, (0.78 + rnd() * 0.3) * (0.95 - 0.2 * k));
+    }
+  }
+  const make = (g: THREE.PlaneGeometry, map: THREE.Texture, p: number[], w: number[], flag: boolean) => {
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = g.index;
+    geo.setAttribute('position', g.getAttribute('position'));
+    geo.setAttribute('uv', g.getAttribute('uv'));
+    geo.setAttribute('aAt', new THREE.InstancedBufferAttribute(new Float32Array(p), 3));
+    geo.setAttribute('aWho', new THREE.InstancedBufferAttribute(new Float32Array(w), 3));
+    const m = new THREE.ShaderMaterial({
+      uniforms: { map: { value: map }, uJoy: joy, uTime: clock, uTint: { value: tint } },
+      side: THREE.DoubleSide,
+      vertexShader: `
+        attribute vec3 aAt; attribute vec3 aWho;
+        uniform float uJoy; uniform float uTime;
+        varying vec2 vUv; varying float vLit;
+        void main() {
+          vec3 right = normalize(vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]));
+          vec3 p = aAt;
+          vec2 q = position.xy;
+          ${flag
+            ? `float s = sin(uTime * (3.0 + uJoy * 4.0) + aWho.y - uv.x * 5.0) * uv.x;
+               q.y += s * 0.22; q.x += sin(uTime * (1.2 + uJoy * 2.5) + aWho.y) * uv.y * 0.6;
+               vUv = uv; vLit = aWho.z + s * 0.25;`
+            : `float beat = uTime * (6.0 + fract(aWho.y * 3.7) * 2.5) + aWho.y;
+               float hop = max(0.0, sin(beat));
+               // tinch paytda har beshinchi muxlis vaqti-vaqti bilan turadi
+               float calm = step(0.93, sin(uTime * 0.35 + aWho.y * 5.0)) * 0.4;
+               float up = step(0.35, uJoy * (0.55 + 0.45 * hop) + calm);
+               p.y += hop * (0.34 * uJoy + 0.08 * calm);
+               q.x += sin(uTime * 1.3 + aWho.y) * 0.03 * uv.y;
+               vUv = vec2((aWho.x + uv.x) / ${FAN_COLS}.0, (uv.y + 1.0 - up) * 0.5);
+               vLit = aWho.z;`}
+          p += right * q.x;
+          p.y += q.y;
+          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        }`,
+      fragmentShader: `
+        uniform sampler2D map; uniform vec3 uTint;
+        varying vec2 vUv; varying float vLit;
+        void main() {
+          vec4 c = texture2D(map, vUv);
+          if (c.a < 0.45) discard;
+          gl_FragColor = vec4(c.rgb * uTint * vLit, 1.0);
+          #include <colorspace_fragment>
+        }`,
+    });
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.frustumCulled = false;
+    return mesh;
+  };
+  const man = new THREE.PlaneGeometry(0.86, 1.28);
+  man.translate(0, 0.62, 0);
+  const cloth = new THREE.PlaneGeometry(2.6, 2.6, 8, 1);
+  cloth.translate(1.3, 1.3, 0);
+  const g = new THREE.Group();
+  g.add(make(man, fanTexture(fans), at, who, false), make(cloth, flagTexture(fans), flagAt, flagWho, true));
+  return g;
+}
+
 function crowdTexture(aniso: number, fans: string) {
   const rnd = seeded(42);
   const cloth = [fans, fans, fans, '#2a5fd8', '#cfd6e4', '#cfd6e4', '#1c2333', '#30384d', '#3b4258', '#a33531', '#c9973a', '#6b7280', '#56617a'];
@@ -318,6 +504,8 @@ export type Stadium = {
   near: THREE.Group;
   /** Har kadr: reklama siljiydi, golda muxlislar sakraydi. */
   tick: (time: number, excited: boolean) => void;
+  /** Hajmli muxlislar (kuchli telefon) yoki bo'yalgan tribuna. */
+  setFans: (on: boolean) => void;
 };
 
 export function makeStadium(maxAniso: number, sky: Sky, fans: string): Stadium {
@@ -332,13 +520,21 @@ export function makeStadium(maxAniso: number, sky: Sky, fans: string): Stadium {
   const boards = boardTexture(aniso);
   const side = THREE.DoubleSide;
   const mCrowd = new THREE.MeshBasicMaterial({ map: crowd, vertexColors: true, side, color: light.crowd });
+  const mLow = mCrowd.clone(); // tribunaning pastki qavati: bo'yalgan muxlis yoki o'rindiq
+  const seats = seatTexture(aniso);
+  const joy = { value: 0 };
+  const clock = { value: 0 };
+  const people = fanMesh(path(false), fans, new THREE.Color(light.crowd), joy, clock);
+  const nearPeople = fanMesh(path(true), fans, new THREE.Color(light.crowd), joy, clock);
+  group.add(people);
+  near.add(nearPeople);
   const mBoard = new THREE.MeshBasicMaterial({ map: boards, side });
   const mWall = new THREE.MeshBasicMaterial({ color: '#1b2438', side });
   const mRoof = new THREE.MeshBasicMaterial({ color: '#0d1322', side });
   for (const [g, pts] of [[group, path(false)], [near, path(true)]] as const) {
     g.add(
       sweep(pts, [0, 0], [0, 1.5], mWall, 1, 1),
-      sweep(pts, [0.2, 1.5], [14, 9], mCrowd, 24, 0.72, [0.92, 0.72]),
+      sweep(pts, [0.2, 1.5], [14, 9], mLow, 24, 0.72, [0.92, 0.72]),
       sweep(pts, [14, 9], [14, 10.4], mBoard, 60, 1),
       sweep(pts, [14.2, 10.4], [28, 22], mCrowd, 24, 0.8, [0.62, 0.36]),
       sweep(pts, [28, 22], [28, 28], mRoof, 1, 1),
@@ -380,7 +576,14 @@ export function makeStadium(maxAniso: number, sky: Sky, fans: string): Stadium {
   return {
     group,
     near,
+    setFans(on) {
+      people.visible = nearPeople.visible = on;
+      mLow.map = on ? seats : crowd;
+    },
     tick(time, excited) {
+      const dt = Math.min(0.1, Math.max(0, time - clock.value));
+      clock.value = time;
+      joy.value += ((excited ? 1 : 0) - joy.value) * (1 - Math.exp(-(excited ? 5 : 1.2) * dt));
       boards.offset.x = (time * 0.012) % 1;
       crowd.offset.y = excited ? Math.abs(Math.sin(time * 7)) * 0.012 : 0;
     },

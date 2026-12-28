@@ -19,7 +19,7 @@ export type Frame = {
 };
 
 /** Ikkinchi bo'limda maydon 180 gradus aylantirib chiziladi: jamoalar darvoza almashadi, dvigatelga tegilmaydi. */
-export const flipOf = (g: GameState) => (g.half === 2 ? -1 : 1);
+export const flipOf = (g: GameState) => (g.pens ? (g.pens.turn === 0 ? 1 : -1) : g.half === 2 ? -1 : 1);
 
 /** Dvigatel (x: 0 uzoq .. 68 yaqin, y: 0 biz hujum qiladigan darvoza) -> sahna (X o'ngga, Z kameraga). */
 export const sx = (y: number) => H / 2 - y;
@@ -28,7 +28,7 @@ export const sz = (x: number) => x - W / 2;
 export function capture(g: GameState): Frame {
   const p = new Float32Array(g.players.length * STRIDE);
   const m = flipOf(g);
-  const cheering = g.phase === 'goal' && g.phaseT > 0.5 && g.scorer != null ? g.players[g.scorer].team : -1;
+  const cheering = (g.pens ? g.pens.wait > 0 && g.pens.wait < 2 && g.pens.scored : g.phase === 'goal' && g.phaseT > 0.5) && g.scorer != null ? g.players[g.scorer].team : -1;
   for (const s of g.players) {
     const o = s.idx * STRIDE;
     p[o] = m * sx(s.y);

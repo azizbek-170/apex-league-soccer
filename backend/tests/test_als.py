@@ -559,6 +559,19 @@ def test_cup_loss_and_draw(client):
     assert cup["finished"] and not cup["champion"] and cup["winner"]
 
 
+def test_cup_played_shootout_counts(client):
+    r = client.post("/matches", headers=H, json={"goals_for": 1, "goals_against": 1, "mode": "cup", "pens": [5, 4]}).json()
+    assert r["pens"] == [5, 4] and r["advanced"]
+    # mumkin bo'lmagan hisob qabul qilinmaydi: server o'zi hisoblaydi
+    r = client.post("/matches", headers=H, json={"goals_for": 0, "goals_against": 0, "mode": "cup", "pens": [9, 2]}).json()
+    assert r["pens"] != [9, 2] and r["pens"][0] != r["pens"][1]
+
+
+def test_played_shootout_loss(client):
+    r = client.post("/matches", headers=H, json={"goals_for": 2, "goals_against": 2, "mode": "cup", "pens": [2, 4]}).json()
+    assert r["pens"] == [2, 4] and not r["advanced"]
+
+
 def test_pens_are_valid():
     import random
 

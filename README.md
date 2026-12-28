@@ -12,7 +12,7 @@ ALS/
 │   ├── data/real/          haqiqiy ismlar + taxminiy reytinglar (faqat lokal demo)
 │   ├── data/fictional/     to'qima futbolchilar va afsonalar
 │   ├── tools/              build_real_players.py, generate_fictional_players.py
-│   └── tests/test_als.py   74 ta test
+│   └── tests/test_als.py   76 ta test
 ├── mobile/    Expo SDK 58 + React Native 0.88 + TypeScript + Expo Router
 │   ├── src/app/            (tabs)/index (Hub), squad (Tarkib), market (LIVE TRANSFERS), rewards (Season), settings;
 │   │                       league, match, player/[id]
@@ -41,7 +41,7 @@ ALS/
 | Valyuta | **dollar ($)** (boshida $3,000) va **olmos** (20) |
 | O'yin mukofoti | g'alaba $600 / durang $300 / mag'lubiyat $120 + gol uchun $20 (5 tagacha); AP 100/60/30; tezkor o'yin to'liq mukofoti kuniga 10 ta |
 | Liga | 8 jamoa, 14 tur (uyda va mehmonda), o'yinlar jadvali; g'alaba **+3 ochko**; chempion $5,000 + **50 olmos**, 2‑o'rin $3,000, 3‑o'rin $2,000 |
-| Kubok | 16 jamoa, 4 bosqich, bitta mag'lubiyat bilan chiqib ketiladi; durangda penaltilar seriyasini server hisoblaydi; g'olibga $4,000 + **40 olmos** |
+| Kubok | 16 jamoa, 4 bosqich, bitta mag'lubiyat bilan chiqib ketiladi; durangda penaltilar seriyasini foydalanuvchi o'zi o'ynaydi (o'zi tepadi va darvozabonni sakratadi); g'olibga $4,000 + **40 olmos** |
 | Qidiruv | istalgan futbolchi (afsonalardan tashqari), narxi bozordagidan 30% qimmat |
 | Ko'chirish kodi | Sozlamalarda bir martalik kod olinadi; boshqa telefonda kiritilsa klub o'sha yerga o'tadi |
 | Natija tekshiruvi | hisob 0–15; g'alaba yoki durang o'yin boshlanganidan 90 soniya o'tmasdan qabul qilinmaydi |

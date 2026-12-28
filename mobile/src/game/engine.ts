@@ -7,7 +7,7 @@ import { choosePass, clear, type Dir, gain, groundPass, keeperOf, kick, knock, l
 import { aiSetPiece, possession, runAI } from './ai';
 import {
   type Button, clamp, depthOf, dist, drive, face, fwd, type GameState, goalY, GOAL_HALF, GOAL_HEIGHT, H, intercept, keeperSkill, type KickKind, type Level,
-  MATCH_SECONDS, maxSpeed, moveBall, newBall, other, predict, rand, rnd, runTo, type SetPieceKind, type Sim, type Team, type TeamStats, W,
+  MATCH_SECONDS, maxSpeed, moveBall, newBall, other, type Pens, predict, rand, rnd, runTo, type SetPieceKind, type Sim, type Team, type TeamStats, W,
 } from './core';
 
 export * from './core';
@@ -56,7 +56,7 @@ function makeSim(p: Player, team: Team, idx: number, slot: Slot, range: [number,
 }
 
 /** minutes: o'yinning haqiqiy davomiyligi, level: raqib darajasi. */
-export type MatchOptions = { minutes?: number; level?: Level };
+export type MatchOptions = { minutes?: number; level?: Level; cup?: boolean };
 
 const noStats = (): TeamStats => ({ shots: 0, onTarget: 0, corners: 0, fouls: 0, offsides: 0, ball: 0 });
 
@@ -73,6 +73,7 @@ export function createGame(home: Player[], homeFormation: string, away: Player[]
   add(home, homeFormation, 0);
   add(away, awayFormation, 1);
   const g: GameState = {
+    cup: !!opt.cup, pens: null,
     pace: MATCH_SECONDS / 60 / (opt.minutes ?? MATCH_SECONDS / 60), level: opt.level ?? 1, stats: [noStats(), noStats()], log: [],
     energy: 1, burst: 0, skillCd: 0, subs: 0, used: [], celeb: 0,
     players, ball: newBall(), score: [0, 0], time: 0, clock: 0, controlled: -1, auto,
@@ -132,6 +133,7 @@ export type Input = { jx: number; jy: number; a?: boolean; b?: boolean; c?: bool
 
 /** Tugma yozuvlari uchun: hozir hujum tugmalari ishlaydimi. */
 export function attackingButtons(g: GameState) {
+  if (g.pens) return g.pens.turn === 0;
   if (g.set) return g.set.team === 0;
   const o = g.ball.owner;
   return o != null ? g.players[o].team === 0 : g.receiver != null && g.receiver === g.controlled;
@@ -297,7 +299,7 @@ function stepSet(g: GameState, dt: number, input: Input) {
   const gy = (goalY(s.team) - s.y) / gd;
   const px = direct ? s.x - gx * 0.9 : s.kind === 'goalKick' ? s.x : s.x - inX * back * 0.5;
   const py = direct ? s.y - gy * 0.9 : s.y - fwd(s.team) * (s.kind === 'goalKick' ? back : 0);
-  const settle = s.kind === 'penalty' ? 3 : direct ? 1.8 : 0.9; // devor va boshqalar joylashguncha
+  const settle = s.kind === 'penalty' ? (g.pens ? 1.2 : 3) : direct ? 1.8 : 0.9; // devor va boshqalar joylashguncha
   const user = !g.auto && s.team === 0;
   if (!s.ready) {
     const d = dist(p.x, p.y, px, py);
@@ -345,7 +347,8 @@ function stepSet(g: GameState, dt: number, input: Input) {
 
 /** Standart zarba tepildi: o'yin davom etadi. Penaltida darvozabon bir tomonni oldindan tanlaydi. */
 function kicked(g: GameState, p: Sim) {
-  if (g.set!.kind === 'penalty') {
+  // seriyada raqib tepsa, darvozabonni foydalanuvchi boshqaradi (stepPens)
+  if (g.set!.kind === 'penalty' && !(g.pens && !g.auto && p.team === 1)) {
     const gk = keeperOf(g, other(p.team));
     const r = rand();
     if (r > 0.15) {
@@ -724,6 +727,138 @@ function stepBall(g: GameState, dt: number) {
   contacts(g);
 }
 
+// ---------------------------------------------------------------- penaltilar seriyasi
+
+const sum = (a: number[]) => a.reduce((s, v) => s + v, 0);
+
+/** G'olib aniqlangan bo'lsa jamoa, aks holda null: 5 tadan, keyin birinchi farqqacha. */
+export function pensWinner([a, b]: Pens['marks']): Team | null {
+  const rounds = Math.max(5, a.length, b.length);
+  if (sum(a) > sum(b) + rounds - b.length) return 0;
+  if (sum(b) > sum(a) + rounds - a.length) return 1;
+  return null;
+}
+
+function startPens(g: GameState) {
+  g.pens = {
+    marks: [[], []], turn: rand() < 0.5 ? 0 : 1, live: 0, wait: 0, scored: false,
+    score: [...g.score], log: g.log.length, stats: JSON.parse(JSON.stringify(g.stats)),
+  };
+  g.events.push({ type: 'pens' });
+  g.pausedFor = 1.5;
+  nextPen(g);
+}
+
+/** Keyingi zarba: hamma markazda, tepuvchi va darvozabon joyida. Chizishda ikkala jamoa bitta darvozaga tepadi. */
+function nextPen(g: GameState) {
+  const P = g.pens!;
+  const team = P.turn;
+  const m = team === 0 ? 1 : -1;
+  const own = goalY(team);
+  const f = fwd(team);
+  P.live = P.wait = 0;
+  const order = g.players.filter((p) => p.team === team && !p.isGK && !p.off).sort((a, b) => b.stats.shooting - a.stats.shooting);
+  const taker = order[P.marks[team].length % order.length];
+  const gk = keeperOf(g, other(team));
+  const spot = own - f * 11;
+  const line = [0, 0];
+  for (const p of g.players) {
+    if (p.off) continue;
+    const k = line[p.team]++;
+    p.x = W / 2 + m * (p.team === 0 ? -1 : 1) * (4 + k * 1.1);
+    p.y = H / 2;
+    p.vx = p.vy = p.runT = p.kickCooldown = p.tackleCd = p.stunT = p.slideT = p.diveT = p.actionT = 0;
+    p.action = null;
+    p.hx = 0;
+    p.hy = f;
+  }
+  const others = keeperOf(g, team);
+  others.x = W / 2 + m * 21;
+  others.y = own - f * 15;
+  taker.x = W / 2 - m * 0.8;
+  taker.y = spot - f * 3.2;
+  gk.x = W / 2;
+  gk.y = own - f * 0.35;
+  gk.hy = -f;
+  beginSet(g, 'penalty', team, W / 2, spot);
+  g.events.pop(); // har zarbada "Penalti" yozuvi chiqmaydi
+  g.ball.gkTried = false;
+  g.set!.taker = taker.idx;
+  if (!g.auto) g.controlled = team === 0 ? taker.idx : gk.idx;
+}
+
+function stepPens(g: GameState, dt: number, input: Input) {
+  const P = g.pens!;
+  const b = g.ball;
+  const gk = keeperOf(g, other(P.turn));
+  for (const p of g.players) {
+    if (p.off) continue;
+    p.actionT = Math.max(0, p.actionT - dt);
+    if (p.actionT === 0) p.action = null;
+    if (p.diveT > 0) {
+      p.diveT = Math.max(0, p.diveT - dt);
+      if (p.diveT < 0.35) p.vx *= Math.exp(-6 * dt);
+    } else if (p.idx !== g.set?.taker) drive(p, 0, 0, dt);
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+  if (g.phase === 'set') {
+    const taker = g.set!.taker;
+    stepSet(g, dt, input);
+    if (!g.set) g.scorer = taker;
+    g.prev = { a: !!input.a, b: !!input.b, c: !!input.c };
+    return;
+  }
+  if (P.wait > 0) {
+    if (b.owner != null) dribble(g, g.players[b.owner], dt);
+    else {
+      moveBall(b, dt);
+      const end = goalY(P.turn);
+      if (P.scored && Math.abs(b.y - end) > 1.9) {
+        b.y = end + fwd(P.turn) * 1.9;
+        b.vy *= -0.12;
+        b.vx *= 0.3;
+      }
+      if (P.scored) b.x = clamp(b.x, W / 2 - GOAL_HALF + 0.2, W / 2 + GOAL_HALF - 0.2);
+    }
+    if ((P.wait -= dt) > 0) return;
+    if (pensWinner(P.marks) != null) {
+      g.stats = P.stats;
+      g.finished = true;
+      g.events.push({ type: 'full' });
+      return;
+    }
+    P.turn = other(P.turn);
+    return nextPen(g);
+  }
+  P.live += dt;
+  if (P.turn === 1 && !g.auto && P.live < 0.35 && gk.action !== 'dive' && Math.abs(input.jx) > 0.3) {
+    gk.diveDir = Math.sign(input.jx);
+    gk.vx = gk.diveDir * (4.9 + keeperSkill(gk));
+    gk.diveT = 0.75;
+    gk.action = 'dive';
+    gk.actionT = 0.85;
+  }
+  const was = { ...b };
+  const n = g.events.length;
+  stepBall(g, dt);
+  g.events.push(...g.events.splice(n).filter((e) => e.type === 'save' || e.type === 'post'));
+  const scored = (g.phase as string) === 'goal';
+  const over = scored || (g.phase as string) === 'set' || b.owner != null || P.live > 2 || (b.lastTouch !== P.turn && P.live > 0.9);
+  if (!over) return;
+  // chiziqdan chiqqan to'p burchakka "sakramasin"; gol hisobga emas, seriyaga yoziladi
+  if (!scored && b.owner == null) Object.assign(b, was);
+  g.phase = 'play';
+  g.set = null;
+  g.score = [...P.score];
+  g.log.length = P.log;
+  P.scored = scored;
+  P.marks[P.turn].push(scored ? 1 : 0);
+  P.wait = 2.4;
+  g.celeb = 5;
+  g.events.push({ type: 'pen', team: P.turn, scored });
+}
+
 export function step(g: GameState, dt: number, input: Input) {
   if (!(dt > 0)) return;
   if (g.finished) return;
@@ -732,6 +867,7 @@ export function step(g: GameState, dt: number, input: Input) {
     g.pausedFor -= dt;
     return;
   }
+  if (g.pens) return stepPens(g, dt, input);
   if (g.phase === 'goal') return stepGoal(g, dt);
 
   if (g.phase === 'play') {
@@ -748,6 +884,7 @@ export function step(g: GameState, dt: number, input: Input) {
       return;
     }
     if (g.half === 2 && over(MATCH_SECONDS)) {
+      if (g.cup && g.score[0] === g.score[1]) return startPens(g);
       g.finished = true;
       g.events.push({ type: 'full' });
       return;

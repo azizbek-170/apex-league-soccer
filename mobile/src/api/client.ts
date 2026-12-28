@@ -107,8 +107,8 @@ export const api = {
   matchLineup: () => request<OwnedPlayer[]>('/matches/lineup'),
   opponent: (mode: MatchMode) => request<Opponent>(`/matches/opponent?mode=${mode === 'training' ? 'quick' : mode}&seed=${Date.now() % 100000}`),
   /** match_key: bitta o'yin uchun bitta kalit, qayta yuborilsa ham natija bir marta yoziladi. */
-  submitMatch: (goals_for: number, goals_against: number, mode: MatchMode, match_key: string) =>
-    post<MatchReward>('/matches', { goals_for, goals_against, mode, match_key }),
+  submitMatch: (goals_for: number, goals_against: number, mode: MatchMode, match_key: string, pens?: [number, number]) =>
+    post<MatchReward>('/matches', { goals_for, goals_against, mode, match_key, pens }),
   cup: () => request<Cup>('/cup'),
   newCup: () => post<Cup>('/cup/new'),
   transfers: (q: string, group?: ScoutGroup) =>

@@ -154,6 +154,7 @@ class MatchResult(BaseModel):
     mode: Mode = "quick"
     # mijoz yaratgan noyob kalit: qayta yuborilgan natija ikkinchi marta yozilmaydi
     match_key: str | None = Field(None, min_length=8, max_length=64)
+    pens: tuple[int, int] | None = None  # kubokda durang: foydalanuvchi o'ynagan penaltilar seriyasi
 
 
 class MatchReward(BaseModel):
@@ -726,7 +727,13 @@ def cup_strength(conn: sqlite3.Connection, p: sqlite3.Row, club: str) -> int:
     return max(60, min(92, team_strength(conn, p) + st["power"].get(club, 0) // 2 + len(st["results"]) - 1))
 
 
-def _cup_round(conn: sqlite3.Connection, p: sqlite3.Row, gf: int, ga: int) -> tuple[bool, bool, tuple[int, int] | None]:
+def real_pens(pens: tuple[int, int]) -> bool:
+    """O'ynalgan seriya hisobi mumkinmi: 5 tagacha farq 3 tadan oshmaydi, keyin faqat bitta."""
+    hi, lo = max(pens), min(pens)
+    return 0 <= lo < hi <= 40 and (hi - lo == 1 if hi > 5 else hi - lo <= 3)
+
+
+def _cup_round(conn: sqlite3.Connection, p: sqlite3.Row, gf: int, ga: int, played: tuple[int, int] | None = None) -> tuple[bool, bool, tuple[int, int] | None]:
     """Foydalanuvchi natijasini yozadi, qolgan juftliklarni o'ynatadi. (o'tdimi, chempionmi, penaltilar)."""
     season, st = cup_state(conn, p)
     if st["winner"] is not None:
@@ -743,6 +750,8 @@ def _cup_round(conn: sqlite3.Connection, p: sqlite3.Row, gf: int, ga: int) -> tu
             else:
                 hg, ag = sim_score(rng, st["power"][a] - st["power"][b])
             pens = sim_pens(rng) if hg == ag else None
+            if a is None and pens and played and real_pens(played):
+                pens = played  # foydalanuvchi seriyani o'zi o'ynagan
             first = hg > ag or (pens is not None and pens[0] > pens[1])
             if a is None:
                 mine, through = pens, first
@@ -1241,7 +1250,7 @@ def submit_match(conn: Conn, profile: ProfileRow, body: MatchResult) -> MatchRew
             dollars, ap = ECON["match_reward"]["loss"], ECON["match_ap"]["loss"]
     elif body.mode == "cup":
         opponent_name = cup_out(conn, profile).next_opponent
-        advanced, champion, pens = _cup_round(conn, profile, gf, ga)
+        advanced, champion, pens = _cup_round(conn, profile, gf, ga, body.pens)
         if champion:
             dollars += ECON["cup_champion_reward"]["dollars"]
             diamonds += ECON["cup_champion_reward"]["diamonds"]

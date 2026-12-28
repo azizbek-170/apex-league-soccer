@@ -2,8 +2,9 @@
 // Rejimlar bir-biriga bog'liq emas: tezroq bo'lishi uchun parallel ishga tushirish mumkin.
 // 1) mexanika testlari, 2) N ta AI-AI va N ta "bot foydalanuvchi" o'yini. Urug' (seed) qat'iy: natija takrorlanadi.
 import {
-  createGame, dist, type GameState, type Input, MATCH_SECONDS, setRandom, solveGround, step, substitute, W,
+  createGame, dist, type GameState, type Input, MATCH_SECONDS, pensWinner, setRandom, solveGround, step, substitute, W,
 } from '../src/game/engine';
+import { Quality } from '../src/game3d/quality';
 import { groundPass, lob, shoot } from '../src/game/actions';
 import { FORMATIONS, STAT_KEYS } from '../src/shared/rules';
 
@@ -303,6 +304,64 @@ const report = (name: string, auto: boolean, r0: number, r1: number) => {
   console.log('   ', all.slice(0, 14).map((t) => t.goals.join(':')).join('  '));
   return { g0, g1, pass: avg((t) => t.passOk) / avg((t) => t.passAll) };
 };
+/** Kubok: 90 daqiqa durang tugagan, seriya o'ynaladi. mode: foydalanuvchi qanday o'ynaydi. */
+function shootout(n: number, auto: boolean, mode: 'idle' | 'left' | 'guess') {
+  seed(500 + n);
+  const g = createGame(team(75, '4-3-3'), '4-3-3', team(75, '4-3-3'), '4-3-3', auto, { cup: true });
+  g.half = 2;
+  g.time = MATCH_SECONDS;
+  g.pausedFor = 0;
+  let t = 0;
+  let hold = 0;
+  while (!g.finished && t < 400) {
+    const ready = !!g.set?.ready && g.controlled === g.set.taker;
+    hold = ready ? hold + 0.0125 : 0;
+    const side = (g.pens?.marks[1].length ?? 0) % 2 ? 1 : -1;
+    const dive = g.pens?.turn === 1 && mode !== 'idle' ? (mode === 'left' ? -1 : side) : 0;
+    step(g, 0.0125, { jx: ready ? side * 0.7 : dive, jy: ready ? -0.7 : 0, a: ready && hold < 0.4, b: false, c: false });
+    g.events.length = 0;
+    t += 0.0125;
+  }
+  return g;
+}
+if (want('mech')) {
+  const rate = (gs: GameState[], k: 0 | 1) => {
+    const all = gs.flatMap((g) => g.pens!.marks[k]);
+    return all.reduce((a, b) => a + b, 0) / all.length;
+  };
+  let lazy = 1; // darvozabon joyida tursa raqib shuncha foiz kiritadi
+  for (const [name, auto, mode] of [['AI', true, 'idle'], ['foydalanuvchi, darvozabon qimirlamaydi', false, 'idle'], ['foydalanuvchi sakraydi', false, 'guess']] as const) {
+    const gs = Array.from({ length: 150 }, (_, i) => shootout(i, auto, mode));
+    console.log(`  seriya (${name}): biz ${(100 * rate(gs, 0)).toFixed(0)}% raqib ${(100 * rate(gs, 1)).toFixed(0)}%`);
+    check(`seriya tugaydi va g'olib bor (${name})`, gs.every((g) => g.finished && pensWinner(g.pens!.marks) != null));
+    check(`seriya hisobi mumkin bo'lgan hisob (${name})`, gs.every((g) => {
+      const [a, b] = g.pens!.marks.map((m) => m.reduce((x, y) => x + y, 0));
+      const d = Math.abs(a - b);
+      return Math.max(a, b) > 5 ? d === 1 : d >= 1 && d <= 3;
+    }));
+    check(`seriya asosiy hisob va bayonnomaga qo'shilmaydi (${name})`, gs.every((g) => g.score[0] === 0 && g.score[1] === 0 && g.log.length === 0 && g.stats[0].shots === 0));
+    if (mode === 'idle' && !auto) lazy = rate(gs, 1);
+    else check(`penalti aniqligi hayotiy 50-90% (${name})`, [0, 1].every((k) => rate(gs, k as 0 | 1) > 0.5 && rate(gs, k as 0 | 1) < 0.9));
+    if (mode === 'guess') check('darvozabon bilan sakrash foyda beradi', rate(gs, 1) < lazy - 0.05);
+  }
+  const q = new Quality();
+  const run = (n: number, avg: number, work = 4) => { for (let i = 0; i < n; i++) q.second(avg, work); };
+  run(4, 200);
+  check('sifat: yuklanishdagi qotish hisobga olinmaydi', q.tier === 3);
+  run(40, 16.7);
+  check('sifat: bo\'sh telefonda yuqoriga chiqadi', q.tier === 4 && !q.half);
+  run(2, 30);
+  check('sifat: sekinlashsa pasayadi', q.tier === 3);
+  run(12, 16.7);
+  check('sifat: tushgandan keyin darrov qaytmaydi', q.tier === 3);
+  run(20, 16.7);
+  check('sifat: keyinroq yana ko\'tariladi', q.tier === 4);
+  run(30, 33);
+  check('sifat: juda kuchsiz telefon 30 FPS va soya bilan', q.half && q.tier === 2);
+  const light = new Quality();
+  light.choose(1);
+  check('sifat: yengil rejim 30 FPS', light.half && !light.second(100, 50) && light.tier === 2);
+}
 if (want('even')) {
   const eq = report('AI-AI teng (70-70)', true, 70, 70);
   check('teng jamoalar: natija muvozanatda', Math.abs(eq.g0 - eq.g1) < 1.1 && eq.g0 + eq.g1 > 0.8 && eq.g0 + eq.g1 < 5);

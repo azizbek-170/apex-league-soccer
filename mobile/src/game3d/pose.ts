@@ -12,8 +12,9 @@ export const P = {
   armLX: 6, armLZ: 7, foreL: 8, armRX: 9, armRZ: 10, foreR: 11,
   thighLX: 12, thighLZ: 13, shinL: 14, footL: 15,
   thighRX: 16, thighRZ: 17, shinR: 18, footR: 19,
+  headY: 20, hipY: 21,
 } as const;
-export const POSE_N = 20;
+export const POSE_N = 22;
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -34,11 +35,13 @@ function ground(o: Float32Array) {
   return Math.max(drop(o[P.thighLX], o[P.shinL]), drop(o[P.thighRX], o[P.shinR])) + 0.12;
 }
 
-function locomotion(o: Float32Array, phase: number, v: number, time: number, gk: boolean) {
+/** lat: yon tomonga yurish ulushi (-1 o'ngga .. 1 chapga). */
+function locomotion(o: Float32Array, phase: number, v: number, time: number, gk: boolean, lat: number) {
   const w = clamp01(v / 1.6); // 0 = tik turish, 1 = harakat
   const run = clamp01((v - 1.5) / 6);
   const a = phase * Math.PI * 2;
-  const amp = w * (0.42 + 0.52 * run);
+  const side = Math.min(1, Math.abs(lat));
+  const amp = w * (0.42 + 0.52 * run) * (1 - 0.65 * side);
   const kneeUp = w * (0.55 + 1.15 * run);
   const leg = (ph: number) => {
     const s = Math.sin(ph);
@@ -57,6 +60,12 @@ function locomotion(o: Float32Array, phase: number, v: number, time: number, gk:
   o[P.footR] = fr - 0.15 * ready;
   o[P.thighLZ] = 0.06 + 0.12 * ready;
   o[P.thighRZ] = -o[P.thighLZ];
+  // yonga yurish: oyoqlar kengayib, keyin yig'iladi
+  const cross = 0.34 * lat * w * Math.sin(a);
+  o[P.thighLZ] += cross + 0.1 * side * w;
+  o[P.thighRZ] += -cross - 0.1 * side * w;
+  // tik turganda og'irlikni oyoqdan oyoqqa o'tkazadi
+  const idle = (1 - w) * Math.sin(time * 0.7);
   const sw = amp * 0.95 * Math.sin(a);
   o[P.armLX] = sw - 0.1 - 0.25 * ready;
   o[P.armRX] = -sw - 0.1 - 0.25 * ready;
@@ -65,9 +74,11 @@ function locomotion(o: Float32Array, phase: number, v: number, time: number, gk:
   o[P.foreL] = -(0.25 + w * (0.5 + 0.85 * run) + (gk ? 0.6 * (1 - w) : 0));
   o[P.foreR] = o[P.foreL];
   o[P.rx] = 0.03 + 0.12 * run + 0.12 * ready;
-  o[P.rz] = 0;
+  o[P.rz] = 0.035 * idle;
+  o[P.hipY] = 0.16 * amp * Math.sin(a);
+  o[P.headY] = 0;
   o[P.chestX] = 0.05 + 0.13 * run + 0.1 * ready + breathe;
-  o[P.chestY] = -0.22 * amp * Math.sin(a);
+  o[P.chestY] = -0.36 * amp * Math.sin(a) + 0.05 * idle;
   o[P.headX] = -0.1 - 0.16 * run - 0.12 * ready;
   o[P.y] = ground(o) + run * w * 0.05 * Math.abs(Math.cos(a));
 }
@@ -127,8 +138,8 @@ function celebrate(o: Float32Array, v: number, time: number, kind: number) {
   }
 }
 
-export function poseOf(o: Float32Array, act: number, t: number, phase: number, v: number, time: number, side: number, gk: boolean, kind = 5) {
-  locomotion(o, phase, act === ACT.stun ? 0 : v, time, gk);
+export function poseOf(o: Float32Array, act: number, t: number, phase: number, v: number, time: number, side: number, gk: boolean, kind = 5, lat = 0) {
+  locomotion(o, phase, act === ACT.stun ? 0 : v, time, gk, lat);
   if (act === ACT.shoot || act === ACT.poke) {
     // dvigatelda to'p darhol ketadi: harakat deyarli tegish lahzasidan boshlanadi
     const k = act === ACT.shoot ? 1 : 0.6;
@@ -209,9 +220,9 @@ export function poseOf(o: Float32Array, act: number, t: number, phase: number, v
 
 export function applyPose(o: Float32Array, b: THREE.Bone[]) {
   b[BONE.hips].position.y = o[P.y];
-  b[BONE.hips].rotation.set(o[P.rx], 0, o[P.rz]);
+  b[BONE.hips].rotation.set(o[P.rx], o[P.hipY], o[P.rz]);
   b[BONE.chest].rotation.set(o[P.chestX], o[P.chestY], 0);
-  b[BONE.head].rotation.set(o[P.headX], -o[P.chestY] * 0.8, 0);
+  b[BONE.head].rotation.set(o[P.headX], -(o[P.chestY] + o[P.hipY]) * 0.9 + o[P.headY], 0);
   b[BONE.armL].rotation.set(o[P.armLX], 0, o[P.armLZ]);
   b[BONE.armR].rotation.set(o[P.armRX], 0, o[P.armRZ]);
   b[BONE.foreL].rotation.x = o[P.foreL];

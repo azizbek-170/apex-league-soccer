@@ -17,6 +17,8 @@ export type SavedMatch = {
   state: string | null;
   /** Yakuniy hisob: server qabul qilguncha saqlanadi. */
   score: [number, number] | null;
+  /** Kubokda durang: o'ynalgan penaltilar seriyasi. */
+  pens?: [number, number];
 };
 
 const slot = (mode: MatchMode) => `als.match.${mode}`;
