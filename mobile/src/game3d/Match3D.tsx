@@ -135,6 +135,9 @@ export default function Match3D(props: Props) {
         // buzilgan yozuv: o'yin boshidan boshlanadi
       }
     }
+    // eski saqlangan o'yinda to'liq ism yo'q: ko'rinish uchun tarkibdan topamiz
+    const fresh = [...p0.home, ...p0.away].map((p) => p.name);
+    for (const q of g.players) q.full ??= fresh.find((n) => n.endsWith(q.name));
     const resumed = g.clock > 0;
     gameRef.current = g;
     let world: World;

@@ -2,9 +2,11 @@
 // har biriga 256x256 rasm (forma, raqam, yuz) umumiy atlasda. 22 futbolchi bitta chizish buyrug'ida chiqadi.
 import * as THREE from 'three';
 
+import { LOOKS } from './looks';
+
 export const BONE = {
   hips: 0, chest: 1, head: 2, armL: 3, foreL: 4, armR: 5, foreR: 6,
-  thighL: 7, shinL: 8, footL: 9, thighR: 10, shinR: 11, footR: 12, hair: 13,
+  thighL: 7, shinL: 8, footL: 9, thighR: 10, shinR: 11, footR: 12,
 } as const;
 
 /** Suyak: ota va tinch holatdagi o'rni (metr). Model +Z ga qaraydi, chap qo'l +X tomonda. */
@@ -16,26 +18,30 @@ const REST: [parent: number, x: number, y: number, z: number][] = [
   [1, -0.19, 1.42, 0], [5, -0.215, 1.14, 0],
   [0, 0.09, 0.92, 0], [7, 0.09, 0.5, 0], [8, 0.09, 0.09, 0],
   [0, -0.09, 0.92, 0], [10, -0.09, 0.5, 0], [11, -0.09, 0.09, 0],
-  [2, 0, 1.7, 0], // soch: alohida suyak, soch turi shu suyakning kattaligi bilan beriladi
 ];
-export const BONES = REST.length;
-/** 0 = qisqa, 1 = juda qisqa, 2 = jingalak, 3 = qirilgan (faqat bo'yalgan) */
-export const HAIR_SCALE = [1, 0.95, 1.18, 0.7];
+const JOINTS = REST.length;
+/** Soch va soqol bo'laklari: boshga yopishgan soxta suyaklar. Kerak emasi nolga siqiladi (ko'rinmaydi). */
+const PARTS = ['cap', 'top', 'curl', 'long', 'locks', 'bun', 'spikes', 'beard'] as const;
+type Part = (typeof PARTS)[number];
+const partBone = (p: Part) => JOINTS + PARTS.indexOf(p);
+export const BONES = JOINTS + PARTS.length;
+/** Bo'laklar shu nuqta atrofida kattalashadi. */
+const HAIR_Y = 1.7;
+type Scale = [x: number, y: number, z: number];
 
-export function makeSkeleton(hair: number) {
+export function makeSkeleton() {
   const bones = REST.map(() => new THREE.Bone());
   REST.forEach(([parent, x, y, z], i) => {
     const o = parent < 0 ? [0, 0, 0] : REST[parent].slice(1);
     bones[i].position.set(x - o[0], y - o[1], z - o[2]);
     if (parent >= 0) bones[parent].add(bones[i]);
   });
-  bones[BONE.hair].scale.setScalar(HAIR_SCALE[hair]);
   return bones;
 }
 
 /** Suyaklarning hozirgi matritsalarini (teri uchun) 3 qatordan yozadi. show = false: futbolchi yashirin. */
-export function writeBones(bones: THREE.Bone[], out: Float32Array, at: number, show: boolean) {
-  for (let i = 0; i < BONES; i++) {
+export function writeBones(bones: THREE.Bone[], parts: Look['parts'], out: Float32Array, at: number, show: boolean) {
+  for (let i = 0; i < JOINTS; i++) {
     const e = bones[i].matrixWorld.elements;
     const [, x, y, z] = REST[i];
     for (let r = 0; r < 3; r++) {
@@ -44,6 +50,18 @@ export function writeBones(bones: THREE.Bone[], out: Float32Array, at: number, s
       out[o + 1] = show ? e[r + 4] : 0;
       out[o + 2] = show ? e[r + 8] : 0;
       out[o + 3] = show ? e[r + 12] - e[r] * x - e[r + 4] * y - e[r + 8] * z : 0;
+    }
+  }
+  const e = bones[BONE.head].matrixWorld.elements;
+  const up = HAIR_Y - REST[BONE.head][2];
+  for (let i = 0; i < PARTS.length; i++) {
+    const k = show ? parts[PARTS[i]] : undefined;
+    for (let r = 0; r < 3; r++) {
+      const o = at + ((JOINTS + i) * 3 + r) * 4;
+      out[o] = k ? e[r] * k[0] : 0;
+      out[o + 1] = k ? e[r + 4] * k[1] : 0;
+      out[o + 2] = k ? e[r + 8] * k[2] : 0;
+      out[o + 3] = k ? e[r + 12] + e[r + 4] * (up - k[1] * HAIR_Y) : 0;
     }
   }
 }
@@ -57,6 +75,8 @@ type Ring = {
   /** old tomoni balandroq (soch chizig'i) */
   tilt?: number;
   b: number;
+  /** jingalak soch g'adir-budurligi */
+  bump?: number;
   /** ikkinchi suyak va uning ulushi */
   b2?: number;
   w2?: number;
@@ -83,18 +103,21 @@ class Builder {
   /** suyak 1, suyak 2, ikkinchisining ulushi */
   bone: number[] = [];
   seams: [number, number][] = [];
+  /** Shu indeksgacha soya beradi, keyingisi mayda soch bo'laklari. */
+  solid = 0;
 
   /** Halqalardan silliq naycha. axis 'y': pastdan tepaga, axis 'z': orqadan oldinga (oyoq kiyimi). */
   tube(rings: Ring[], n: number, area: Area, axis: 'y' | 'z' = 'y') {
     const base = this.pos.length / 3;
     const lo = rings[0].y;
     const hi = rings[rings.length - 1].y;
-    for (const r of rings) {
+    for (const [j, r] of rings.entries()) {
       for (let i = 0; i <= n; i++) {
         const u = i / n;
         const a = Math.PI / 2 + u * Math.PI * 2; // chok yonda: orqa u=.25, old u=.75
-        const s = Math.sin(a);
-        const c = Math.cos(a);
+        const k = 1 + (r.bump ?? 0) * ((i + j) % 2 ? 1 : -1);
+        const s = Math.sin(a) * k;
+        const c = Math.cos(a) * k;
         if (axis === 'y') this.pos.push((r.x ?? 0) + s * r.rx, r.y + (r.tilt ?? 0) * c, (r.z ?? 0) + c * r.rz);
         else this.pos.push((r.x ?? 0) + s * r.rx, (r.z ?? 0) + c * r.rz, r.y);
         const v = (r.y - lo) / (hi - lo);
@@ -132,6 +155,109 @@ class Builder {
   }
 }
 
+function makeHair(b: Builder) {
+  // qisqa soch: boshga yopishgan qalpoqcha
+  let at = partBone('cap');
+  b.tube(
+    [
+      { y: 1.658, rx: 0.07, rz: 0.088, z: -0.01, tilt: 0.074, b: at },
+      { y: 1.668, rx: 0.081, rz: 0.101, z: -0.009, tilt: 0.069, b: at },
+      { y: 1.718, rx: 0.084, rz: 0.104, z: -0.006, tilt: 0.042, b: at },
+      { y: 1.775, rx: 0.066, rz: 0.084, z: -0.002, tilt: 0.015, b: at },
+      { y: 1.812, rx: 0.03, rz: 0.04, b: at },
+      { y: 1.818, rx: 0.001, rz: 0.001, b: at },
+    ],
+    12, A.hair,
+  );
+  // tepadagi soch: yoni olingan yoki yuqoriga taralgan
+  at = partBone('top');
+  b.tube(
+    [
+      { y: 1.715, rx: 0.07, rz: 0.086, z: -0.002, tilt: 0.024, b: at },
+      { y: 1.732, rx: 0.077, rz: 0.096, tilt: 0.018, b: at },
+      { y: 1.768, rx: 0.077, rz: 0.098, z: 0.002, tilt: 0.014, bump: 0.02, b: at },
+      { y: 1.8, rx: 0.066, rz: 0.088, z: 0.005, tilt: 0.014, bump: 0.05, b: at },
+      { y: 1.822, rx: 0.038, rz: 0.056, z: 0.008, tilt: 0.01, bump: 0.08, b: at },
+      { y: 1.828, rx: 0.001, rz: 0.001, z: 0.01, b: at },
+    ],
+    12, A.hair,
+  );
+  // jingalak va afro
+  at = partBone('curl');
+  b.tube(
+    [
+      { y: 1.668, rx: 0.074, rz: 0.09, z: -0.012, tilt: 0.066, b: at },
+      { y: 1.682, rx: 0.09, rz: 0.108, z: -0.01, tilt: 0.06, bump: 0.08, b: at },
+      { y: 1.715, rx: 0.099, rz: 0.115, z: -0.007, tilt: 0.045, bump: 0.1, b: at },
+      { y: 1.75, rx: 0.098, rz: 0.114, z: -0.004, tilt: 0.032, bump: 0.1, b: at },
+      { y: 1.795, rx: 0.084, rz: 0.098, tilt: 0.018, bump: 0.12, b: at },
+      { y: 1.832, rx: 0.05, rz: 0.06, bump: 0.16, b: at },
+      { y: 1.846, rx: 0.001, rz: 0.001, b: at },
+    ],
+    16, A.hair,
+  );
+  b.solid = b.idx.length;
+  // uzun soch: bo'yingacha tushadi, old qismi bosh ichida qoladi
+  at = partBone('long');
+  b.tube(
+    [
+      { y: 1.5, rx: 0.05, rz: 0.02, z: -0.082, b: at },
+      { y: 1.525, rx: 0.078, rz: 0.044, z: -0.07, bump: 0.05, b: at },
+      { y: 1.6, rx: 0.09, rz: 0.066, z: -0.05, bump: 0.03, b: at },
+      { y: 1.68, rx: 0.091, rz: 0.078, z: -0.036, b: at },
+      { y: 1.76, rx: 0.07, rz: 0.07, z: -0.02, b: at },
+    ],
+    12, A.hair,
+  );
+  const strand = (bone: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, w: number) => {
+    const low = y0 < y1;
+    const [ax, ay, az, bx, by, bz] = low ? [x0, y0, z0, x1, y1, z1] : [x1, y1, z1, x0, y0, z0];
+    b.tube(
+      [0, 0.12, 0.6, 1].map((t, i) => ({ y: ay + (by - ay) * t, x: ax + (bx - ax) * t, z: az + (bz - az) * t, rx: w * [0.2, 0.9, 1, 0.6][i], rz: w * [0.2, 0.9, 1, 0.6][i], b: bone })),
+      4, A.hair,
+    );
+  };
+  // kokillar: orqa va yondan osilib turadi
+  for (let i = 0; i < 8; i++) {
+    const a = Math.PI * (0.42 + (i / 7) * 1.16);
+    const s = Math.sin(a);
+    const c = Math.cos(a);
+    strand(partBone('locks'), s * 0.074, 1.72, c * 0.092, s * 0.104, 1.515 + (i % 2) * 0.03, c * 0.122 - 0.012, 0.016);
+  }
+  // tik turgan kokillar
+  for (let i = 0; i < 8; i++) {
+    const a = i * 2.4;
+    const r = i < 2 ? 0.35 : 1;
+    const s = Math.sin(a) * r;
+    const c = Math.cos(a) * r;
+    strand(partBone('spikes'), s * 0.045, 1.77, c * 0.06, s * 0.118, 1.868 - r * 0.03 + (i % 3) * 0.014, c * 0.13, 0.019);
+  }
+  // orqaga bog'langan soch
+  at = partBone('bun');
+  b.tube(
+    [
+      { y: 1.665, rx: 0.001, rz: 0.001, z: -0.12, b: at },
+      { y: 1.68, rx: 0.028, rz: 0.028, z: -0.122, bump: 0.05, b: at },
+      { y: 1.71, rx: 0.038, rz: 0.038, z: -0.125, bump: 0.05, b: at },
+      { y: 1.74, rx: 0.027, rz: 0.027, z: -0.118, bump: 0.05, b: at },
+      { y: 1.752, rx: 0.001, rz: 0.001, z: -0.112, b: at },
+    ],
+    8, A.hair,
+  );
+  // qalin soqol: iyak ostida hajm
+  at = partBone('beard');
+  b.tube(
+    [
+      { y: 1.512, rx: 0.001, rz: 0.001, z: 0.045, b: at },
+      { y: 1.52, rx: 0.03, rz: 0.036, z: 0.042, b: at },
+      { y: 1.55, rx: 0.056, rz: 0.062, z: 0.031, bump: 0.02, b: at },
+      { y: 1.578, rx: 0.066, rz: 0.07, z: 0.025, bump: 0.02, b: at },
+      { y: 1.597, rx: 0.06, rz: 0.062, z: 0.022, b: at },
+    ],
+    12, A.hair,
+  );
+}
+
 export function makeBody() {
   const { hips, chest, head } = BONE;
   const b = new Builder();
@@ -160,7 +286,8 @@ export function makeBody() {
       { y: 1.65, rx: 0.075, rz: 0.092, z: 0.006, b: head },
       { y: 1.71, rx: 0.076, rz: 0.094, z: 0.002, b: head },
       { y: 1.765, rx: 0.062, rz: 0.078, b: head },
-      { y: 1.795, rx: 0.001, rz: 0.001, b: head },
+      { y: 1.787, rx: 0.036, rz: 0.047, b: head },
+      { y: 1.796, rx: 0.001, rz: 0.001, b: head },
     ],
     16, A.head,
   );
@@ -184,17 +311,6 @@ export function makeBody() {
       ],
       6, A.skin,
     );
-  b.tube(
-    [
-      { y: 1.635, rx: 0.07, rz: 0.088, z: -0.012, tilt: 0.095, b: BONE.hair },
-      { y: 1.645, rx: 0.081, rz: 0.102, z: -0.01, tilt: 0.09, b: BONE.hair },
-      { y: 1.71, rx: 0.084, rz: 0.104, z: -0.006, tilt: 0.05, b: BONE.hair },
-      { y: 1.775, rx: 0.066, rz: 0.084, z: -0.002, tilt: 0.015, b: BONE.hair },
-      { y: 1.812, rx: 0.03, rz: 0.04, b: BONE.hair },
-      { y: 1.818, rx: 0.001, rz: 0.001, b: BONE.hair },
-    ],
-    12, A.hair,
-  );
   // shorti (tos qismi)
   b.tube(
     [
@@ -298,23 +414,57 @@ export function makeBody() {
       8, A.shoe, 'z',
     );
   }
-  return b.build();
+  makeHair(b);
+  const g = b.build();
+  g.userData.solid = b.solid;
+  return g;
 }
 
 export type Kit = { shirt: string; trim: string; shorts: string; socks: string; number: string; pattern: 'plain' | 'halves' | 'hoops' };
 
-const SKINS = ['#f1c7a3', '#e0ab82', '#c68a5e', '#94603b', '#6b4328'];
-const HAIRS = ['#1b130e', '#2c1c12', '#4a2f1a', '#8a6234', '#14100e'];
+const SKINS = ['#f3cdb0', '#e6b48d', '#cd9669', '#a06c45', '#74492d', '#50311f'];
+const HAIRS: Record<string, string> = {
+  k: '#17110e', d: '#33211a', m: '#5a3a22', l: '#8f6a3e', y: '#c69d58', w: '#e6dcc4', r: '#7f5232', g: '#8d8b88',
+};
 const SHOES = ['#f4f4f4', '#ff3d6e', '#29e0c9', '#ffd23d', '#20242e'];
+const all = (k: number): Scale => [k, k, k];
+/** Soch turi -> bo'laklar. Hammasi asosiy qalpoqcha ustiga quriladi. */
+const STYLES: Record<string, Partial<Record<Part, Scale>>> = {
+  B: {},
+  Z: {},
+  S: { cap: [0.98, 0.99, 0.98] },
+  F: { top: [1, 1, 1] },
+  Q: { cap: [0.95, 0.94, 0.95], top: [1, 1.24, 1.05] },
+  M: { cap: [1.07, 1.05, 1.05], top: [1.06, 1.08, 1.06] },
+  C: { curl: [0.94, 0.95, 0.95] },
+  A: { curl: [1.14, 1.16, 1.12] },
+  L: { cap: [1.04, 1.02, 1.03], long: all(1) },
+  P: { curl: [0.96, 0.95, 0.97], long: [1.08, 1, 1.12] },
+  D: { cap: [1.03, 1.02, 1.02], locks: all(1) },
+  T: { cap: [0.97, 0.98, 0.98], bun: all(1) },
+  U: { spikes: all(1), top: [0.96, 0.9, 0.96] },
+};
+/** Ro'yxatda yo'q futbolchilar uchun uchraydigan turlar. */
+const COMMON = 'SSFFQMCZ';
 
-/** Ko'rinish ismga bog'langan: bir futbolchi har o'yinda bir xil (haqiqiy odamga o'xshatilmaydi). */
+/** Ko'rinish to'liq ismga bog'langan: ro'yxatdagi futbolchi o'z belgilari bilan, qolganlari ismdan hisoblanadi. */
 export function lookFor(name: string) {
   let seed = 7;
   for (const ch of name) seed = (seed * 31 + ch.charCodeAt(0)) % 99991;
   const r = (n: number, k: number) => Math.floor(Math.abs(Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453) % 1 * n);
-  return { skin: SKINS[r(5, 1)], hair: HAIRS[r(5, 2)], shoe: SHOES[r(5, 3)], style: r(4, 4), beard: r(3, 5), brow: r(3, 6), tall: 0.955 + r(10, 7) * 0.01, wide: 0.95 + r(9, 8) * 0.0125 };
+  const skin = r(5, 1);
+  const code = LOOKS[name] ?? 'abcdef'[skin] + COMMON[r(8, 4)] + (skin > 2 ? 'kkkd' : 'kddm')[r(4, 2)] + [0, 1, 1, 2, 3, 4][r(6, 5)] + (173 + r(18, 7)) + [0, 1, 1, 2][r(4, 8)];
+  const style = code[1];
+  const beard = Number(code[3]);
+  const tall = Number(code.slice(4, 7)) / 181;
+  const parts: Partial<Record<Part, Scale>> = beard === 3 ? { ...STYLES[style], beard: all(1) } : STYLES[style];
+  return {
+    skin: SKINS['abcdef'.indexOf(code[0])], hair: HAIRS[code[2]], shoe: SHOES[r(5, 3)], style, beard, parts, brow: r(3, 6),
+    tall, wide: [0.95, 1, 1.06, 1.12][Number(code[7])] / Math.sqrt(tall),
+  };
 }
-export type Item = { kit: Kit; number: number; name: string; look: ReturnType<typeof lookFor> };
+export type Look = ReturnType<typeof lookFor>;
+export type Item = { kit: Kit; number: number; name: string; look: Look };
 
 const shade = (hex: string, k: number) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
 
@@ -385,7 +535,7 @@ export function skinned(m: THREE.Material, bones: THREE.DataTexture, sun?: THREE
   return m;
 }
 
-function paint(c: CanvasRenderingContext2D, kit: Kit, number: number, name: string, look: ReturnType<typeof lookFor>) {
+function paint(c: CanvasRenderingContext2D, kit: Kit, number: number, name: string, look: Look) {
   const fill = (a: Area, col: string) => {
     c.fillStyle = col;
     c.fillRect(a[0], a[1], a[2], a[3]);
@@ -409,7 +559,7 @@ function paint(c: CanvasRenderingContext2D, kit: Kit, number: number, name: stri
   c.lineWidth = 3;
   if (number > 0) {
   // orqada familiya va raqam (u = .25), oldinda kichik raqam (u = .75)
-  const last = name.split(' ').pop()!.toUpperCase().slice(0, 11);
+  const last = name.toUpperCase().slice(0, 13);
   c.font = 'bold 13px sans-serif';
   c.strokeText(last, 64, 38, 74);
   c.fillText(last, 64, 38, 74);
@@ -484,24 +634,40 @@ function paint(c: CanvasRenderingContext2D, kit: Kit, number: number, name: stri
   c.fillRect(0, hy + 44, 128, 20);
   oval(80, hy + 38, 5, 4, '#d0503018');
   oval(112, hy + 38, 5, 4, '#d0503018');
-  if (look.style === 3) {
-    c.fillStyle = look.hair + '66'; // qirilgan soch izi
-    c.fillRect(0, hy, 128, 13);
-    c.fillRect(0, hy, 66, 34);
-  }
-  if (look.beard < 2) {
-    // 0 = qalin soqol, 1 = oldirilmagan
-    const b = look.hair + (look.beard ? '3c' : 'c0');
-    c.fillStyle = b;
+  // qirilgan yoki yoni olingan soch: bosh terisida soya, peshonada va quloq oldida aniq chiziq
+  if ('ZFQU'.includes(look.style)) {
+    c.fillStyle = look.hair + (look.style === 'Z' ? 'd0' : '9c');
     c.beginPath();
-    c.moveTo(68, hy + 28);
-    c.quadraticCurveTo(76, hy + 44, 85, hy + 43);
-    c.quadraticCurveTo(96, hy + 40, 107, hy + 43);
-    c.quadraticCurveTo(116, hy + 44, 124, hy + 28);
-    c.lineTo(124, hy + 64);
-    c.lineTo(68, hy + 64);
+    c.moveTo(0, hy);
+    c.lineTo(128, hy);
+    c.lineTo(128, hy + 30);
+    c.quadraticCurveTo(121, hy + 30, 120, hy + 18);
+    c.quadraticCurveTo(96, hy + 12, 72, hy + 18);
+    c.quadraticCurveTo(71, hy + 30, 64, hy + 30);
+    c.quadraticCurveTo(56, hy + 40, 32, hy + 40);
+    c.quadraticCurveTo(8, hy + 40, 0, hy + 30);
+    c.fill();
+  }
+  if (look.beard >= 1 && look.beard <= 3) {
+    c.fillStyle = look.hair + ['', '3c', '98', 'e6'][look.beard];
+    c.beginPath();
+    c.moveTo(66, hy + 26);
+    c.quadraticCurveTo(76, hy + 45, 85, hy + 43.5);
+    c.quadraticCurveTo(96, hy + 40, 107, hy + 43.5);
+    c.quadraticCurveTo(116, hy + 45, 126, hy + 26);
+    c.lineTo(126, hy + 64);
+    c.lineTo(66, hy + 64);
     c.fill();
     oval(96, hy + 47.5, 7, 2.8, look.skin);
+  }
+  if (look.beard >= 4) {
+    // iyak soqoli va mo'ylov
+    line([88.5, 45.5, 96, 40.5, 103.5, 45.5], 2.6, look.hair);
+    if (look.beard === 4) {
+      line([88, 46, 88, 53, 92, 55], 2, look.hair);
+      line([104, 46, 104, 53, 100, 55], 2, look.hair);
+      oval(96, hy + 56, 7, 4, look.hair);
+    }
   }
   for (const x of [87.5, 104.5]) {
     oval(x, hy + 28.4, 5, 3.4, shade(look.skin, 0.8)); // ko'z chuqurchasi
@@ -517,5 +683,6 @@ function paint(c: CanvasRenderingContext2D, kit: Kit, number: number, name: stri
   line([92.5, 48.6, 96, 49.6, 99.5, 48.6], 1.4, '#b06a5a');
   fill([A.skin[0] - 4, A.skin[1] - 4, 28, 28], look.skin);
   fill([A.hair[0] - 4, A.hair[1] - 4, 28, 28], look.hair);
+  for (let i = 0; i < 7; i++) fill([A.hair[0] + i * 3, A.hair[1] - 4, 1, 28], shade(look.hair, i % 2 ? 1.5 : 0.65)); // soch tolalari
   fill([A.shoe[0] - 4, A.shoe[1] - 4, 28, 28], look.shoe);
 }

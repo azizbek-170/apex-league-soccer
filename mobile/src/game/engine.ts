@@ -33,13 +33,23 @@ function slotHome(slot: Slot, team: Team) {
   return team === 0 ? { x, y } : { x: W - x, y: H - y };
 }
 
+/** Futbolkadagi ism: "van Dijk", "De Bruyne", "Vinícius Jr." bo'linib qolmaydi. */
+export function surname(full: string) {
+  const w = full.split(' ');
+  let i = w.length - 1;
+  if (i > 0 && /^(jr\.?|junior)$/i.test(w[i])) i--;
+  while (i > 0 && /^(van|von|de|di|da|der|den|ter|el|al|mac|le|la)$/i.test(w[i - 1])) i--;
+  return w.slice(i).join(' ');
+}
+
 function makeSim(p: Player, team: Team, idx: number, slot: Slot, range: [number, number], used: Set<number>): Sim {
   const home = slotHome(slot, team);
   const number = (NUMBERS[slot.pos] ?? [17]).find((n) => !used.has(n)) ?? 12 + idx;
   used.add(number);
   return {
     team, idx, number,
-    name: p.name.split(' ').slice(-1)[0],
+    name: surname(p.name),
+    full: p.name,
     position: p.position,
     rating: p.rating,
     stats: p.stats,
@@ -162,7 +172,7 @@ export function substitute(g: GameState, idx: number, p: Player) {
   const used = new Set(g.players.filter((q) => q.team === s.team).map((q) => q.number));
   let number = 12;
   while (used.has(number)) number++;
-  Object.assign(s, { name: p.name.split(' ').slice(-1)[0], position: p.position, rating: p.rating, stats: p.stats, number, yellow: 0 });
+  Object.assign(s, { name: surname(p.name), full: p.name, position: p.position, rating: p.rating, stats: p.stats, number, yellow: 0 });
   g.subs++;
   g.used.push(p.id);
   return true;

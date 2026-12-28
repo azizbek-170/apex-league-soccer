@@ -14,6 +14,8 @@ export type Sim = {
   team: Team;
   idx: number;
   name: string;
+  /** To'liq ism: tashqi ko'rinish shunga bog'langan (eski saqlangan o'yinda yo'q). */
+  full?: string;
   number: number;
   position: string;
   rating: number;

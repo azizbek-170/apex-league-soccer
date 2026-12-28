@@ -3,14 +3,14 @@ import * as THREE from 'three';
 
 import { H, W } from '@/game/core';
 
-import { BONE, BONES, HAIR_SCALE, type Item, lookFor, makeAtlas, makeBody, makeSkeleton, paintCell, skinned, writeBones } from './body';
+import { BONES, type Item, type Look, lookFor, makeAtlas, makeBody, makeSkeleton, paintCell, skinned, writeBones } from './body';
 import { type Kits, REF_KIT } from './kits';
 import { ACT, type Frame, STRIDE } from './frame';
 import { applyPose, DUR, P, POSE_N, poseOf } from './pose';
 import { Quality, TIERS } from './quality';
 import { makeStadium, SKIES, type Sky, type Stadium } from './stadium';
 
-export type Actor = { team: 0 | 1; number: number; name: string; isGK: boolean };
+export type Actor = { team: 0 | 1; number: number; name: string; full?: string; isGK: boolean };
 export type Shot =
   | { kind: 'play'; lead: number }
   | { kind: 'hero'; idx: number }
@@ -67,6 +67,7 @@ function ballTexture() {
 type Body = {
   root: THREE.Group;
   bones: THREE.Bone[];
+  parts: Look['parts'];
   actor: Actor;
   yaw: number;
   phase: number;
@@ -143,17 +144,22 @@ export class World {
     geo.setAttribute('aWho', new THREE.InstancedBufferAttribute(Float32Array.from(actors.keys()), 1));
     geo.instanceCount = N;
     const men = new THREE.Mesh(geo, skinned(new THREE.MeshLambertMaterial({ map: this.atlas }), this.boneTex));
-    this.shadows = new THREE.Mesh(geo, skinned(shadowMaterial(light.shadow), this.boneTex, SUN));
+    const lite = new THREE.InstancedBufferGeometry();
+    for (const [k, a] of Object.entries(geo.attributes)) lite.setAttribute(k, a);
+    lite.setIndex(geo.index);
+    lite.setDrawRange(0, geo.userData.solid);
+    lite.instanceCount = N;
+    this.shadows = new THREE.Mesh(lite, skinned(shadowMaterial(light.shadow), this.boneTex, SUN));
     this.shadows.renderOrder = -5;
     men.frustumCulled = this.shadows.frustumCulled = false;
     scene.add(this.shadows, men);
     actors.forEach((actor, i) => {
-      const bones = makeSkeleton(items[i].look.style);
+      const bones = makeSkeleton();
       const root = new THREE.Group();
       root.add(bones[0]);
       setBuild(root, items[i]);
       this.bodies.push({
-        root, bones, actor, yaw: actor.team === 0 ? Math.PI / 2 : -Math.PI / 2, phase: i * 0.37, act: 0, actT: 0, left: 0, v: 0, lat: 0, bank: 0, gaze: 0,
+        root, bones, parts: items[i].look.parts, actor, yaw: actor.team === 0 ? Math.PI / 2 : -Math.PI / 2, phase: i * 0.37, act: 0, actT: 0, left: 0, v: 0, lat: 0, bank: 0, gaze: 0,
         from: new Float32Array(POSE_N), cur: new Float32Array(POSE_N), blend: 1,
       });
     });
@@ -200,7 +206,7 @@ export class World {
 
   private item(a: Actor): Item {
     const kit = a.number === 0 ? REF_KIT : this.kits[a.team === 0 ? (a.isGK ? 'gkHome' : 'home') : a.isGK ? 'gkAway' : 'away'];
-    return { kit, number: a.number, name: a.name, look: lookFor(a.name) };
+    return { kit, number: a.number, name: a.name, look: lookFor(a.full ?? a.name) };
   }
 
   /** Almashtirilgan futbolchi: ismi, raqami va ko'rinishi qayta chiziladi. */
@@ -209,7 +215,7 @@ export class World {
     paintCell((this.atlas.image as HTMLCanvasElement).getContext('2d')!, i, it);
     this.atlas.needsUpdate = true;
     this.bodies[i].actor = { ...a };
-    this.bodies[i].bones[BONE.hair].scale.setScalar(HAIR_SCALE[it.look.style]);
+    this.bodies[i].parts = it.look.parts;
     setBuild(this.bodies[i].root, it);
   }
 
@@ -274,7 +280,7 @@ export class World {
     this.officials(f, dt);
     for (let i = 0; i < this.bodies.length; i++) this.pose(this.bodies[i], this.all, i * STRIDE, dt, f.ball, i === f.scorer ? f.celeb : (f.celeb + i) % 2 ? 1 : 5);
     this.moveCamera(f, dt, shot);
-    this.bodies.forEach((b, i) => writeBones(b.bones, this.boneData, i * BONES * 12, !this.blocks(b, i, shot)));
+    this.bodies.forEach((b, i) => writeBones(b.bones, b.parts, this.boneData, i * BONES * 12, !this.blocks(b, i, shot)));
     this.boneTex.needsUpdate = true;
     if (this.blobs.visible) {
       this.bodies.forEach((b, i) => this.blobs.setMatrixAt(i, this.blobAt.makeTranslation(b.root.position.x, 0.012, b.root.position.z)));
