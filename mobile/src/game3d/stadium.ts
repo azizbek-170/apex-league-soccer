@@ -423,6 +423,51 @@ function fanMesh(pts: PathPt[], fans: string, tint: THREE.Color, joy: { value: n
   return g;
 }
 
+/** Zaxira skameykalari: uzoq yon chiziq ortida, ikkala jamoa uchun bittadan. */
+function benches(fans: string, tint: THREE.Color) {
+  const out = new THREE.Group();
+  const roof = new THREE.MeshBasicMaterial({ color: new THREE.Color('#3a4766').multiply(tint), side: THREE.DoubleSide });
+  for (const [x, coat] of [[-9, fans], [9, '#30343f']] as const) {
+    const map = canvas(512, 112, (c) => {
+      c.fillStyle = '#1a2236';
+      c.fillRect(0, 0, 512, 112);
+      for (let i = 0; i < 7; i++) {
+        const cx = 40 + i * 72;
+        c.fillStyle = '#0e1422';
+        c.fillRect(cx - 27, 34, 54, 60);
+        c.fillStyle = coat;
+        c.beginPath();
+        c.roundRect(cx - 20, 42, 40, 40, 10);
+        c.fill();
+        c.fillStyle = '#12161f';
+        c.fillRect(cx - 18, 78, 15, 30);
+        c.fillRect(cx + 3, 78, 15, 30);
+        c.fillStyle = SKIN[(i * 3 + (x > 0 ? 1 : 0)) % 4];
+        c.beginPath();
+        c.ellipse(cx, 28, 10, 13, 0, 0, 7);
+        c.fill();
+        c.fillStyle = '#1c1410';
+        c.beginPath();
+        c.ellipse(cx, 23, 11, 10, 0, Math.PI, 0);
+        c.fill();
+      }
+    });
+    const men = new THREE.Mesh(new THREE.PlaneGeometry(7, 1.5), new THREE.MeshBasicMaterial({ map, color: tint }));
+    men.position.set(x, 0.76, -HZ - 3.3);
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(7.3, 1.3), roof);
+    top.rotation.x = -Math.PI / 2 + 0.2;
+    top.position.set(x, 1.72, -HZ - 2.8);
+    out.add(men, top);
+    for (const s of [-1, 1]) {
+      const wall = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.6), roof);
+      wall.rotation.y = Math.PI / 2;
+      wall.position.set(x + s * 3.6, 0.8, -HZ - 2.8);
+      out.add(wall);
+    }
+  }
+  return out;
+}
+
 function crowdTexture(aniso: number, fans: string) {
   const rnd = seeded(42);
   const cloth = [fans, fans, fans, '#2a5fd8', '#cfd6e4', '#cfd6e4', '#1c2333', '#30384d', '#3b4258', '#a33531', '#c9973a', '#6b7280', '#56617a'];
@@ -554,6 +599,8 @@ export function makeStadium(maxAniso: number, sky: Sky, fans: string): Stadium {
   // uzluksiz: darvoza orqasida ham uzilmaydi, matn maydon ichidan to'g'ri o'qiladi
   group.add(strip(-HX - 4, -HZ - 4, HX + 4, -HZ - 4), strip(-HX - 4, HZ + 4, -HX - 4, -HZ - 4), strip(HX + 4, -HZ - 4, HX + 4, HZ + 4));
   near.add(strip(HX + 4, HZ + 4, -HX - 4, HZ + 4));
+
+  group.add(benches(fans, new THREE.Color(light.crowd)));
 
   // projektorlar
   const glow = canvas(64, 64, (c) => {
