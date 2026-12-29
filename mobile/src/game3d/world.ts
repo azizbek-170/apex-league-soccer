@@ -22,6 +22,8 @@ export type Shot =
 
 /** Yorug'lik yo'nalishi: soya shu tomonga cho'ziladi (balandlikning ulushi). */
 const SUN = new THREE.Vector2(-0.75, -0.45);
+/** Realistik futbolchilar. false qilinsa, eski model qaytadi. */
+const NEW_MEN = true;
 /** Projektorlar to'rt burchakdan: har futbolchidan to'rtta yumshoq soya. */
 const FLOODS = [SUN, new THREE.Vector2(0.95, -0.55), new THREE.Vector2(-1.05, 0.5), new THREE.Vector2(0.8, 0.62)];
 /** Kamera markazida ekran eniga sig'adigan masofa (m). */
@@ -147,8 +149,7 @@ export class World {
     this.boneTex = new THREE.DataTexture(this.boneData, BONES * 3, N, THREE.RGBAFormat, THREE.FloatType);
     this.all = new Float32Array(N * STRIDE);
     const items = actors.map((a) => this.item(a));
-    // yangi model hali ko'rib chiqilmoqda: faqat sinov belgisi bilan yoqiladi
-    if ((globalThis as { __men?: boolean }).__men) {
+    if ((globalThis as { __men?: boolean }).__men ?? NEW_MEN) {
       setRest(JOINTS_AT);
       this.men = new Men(items, this.boneTex, (ref) => shadowMaterial(light.shadow, ref), light.glow ? FLOODS : [SUN], graphics === 1, this.renderer.capabilities.getMaxAnisotropy());
       this.shadows = this.men.shadows;
