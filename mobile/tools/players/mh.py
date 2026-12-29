@@ -198,6 +198,14 @@ def two_bones(w13):
 
 
 def simplify(m, count, lock=None):
+    """Kerakli songacha: tiqilib qolsa, yumshoqroq shart bilan qayta urinadi."""
+    for flip in (.25, .05, -.2, -.5):
+        m = _simplify(m, count, lock, flip)
+        if len(m.tri) <= count * 1.03: break
+    return m
+
+
+def _simplify(m, count, lock, flip):
     """Yarim qirra yig'ish (kvadrik xato). uv choklari va chetlari saqlanadi, normallar asl modeldan qoladi."""
     tri, uvi, v = m.tri.copy(), m.uvi.copy(), m.v
     alive = np.ones(len(tri), bool)
@@ -243,7 +251,7 @@ def simplify(m, count, lock=None):
         ok = True
         for t in of[a] - shared:
             p = v[tri[t]].copy(); o = np.cross(p[1] - p[0], p[2] - p[0]); p[list(tri[t]).index(a)] = v[b]; n = np.cross(p[1] - p[0], p[2] - p[0])
-            if n @ o < .25 * np.linalg.norm(n) * np.linalg.norm(o) or np.linalg.norm(n) < 1e-10: ok = False; break
+            if n @ o < flip * np.linalg.norm(n) * np.linalg.norm(o) or np.linalg.norm(n) < 1e-10: ok = False; break
         if not ok: continue
         around = nb(a)
         for t in shared:

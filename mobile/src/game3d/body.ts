@@ -66,6 +66,11 @@ export function writeBones(bones: THREE.Bone[], parts: Look['parts'], out: Float
   }
 }
 
+/** Yangi model bo'g'inlari boshqa joyda: tinch holat shunga moslanadi. */
+export function setRest(at: number[][]) {
+  at.forEach(([x, y, z], i) => REST[i].splice(1, 3, x, y, z));
+}
+
 type Ring = {
   y: number;
   rx: number;
@@ -459,6 +464,7 @@ export function lookFor(name: string) {
   const tall = Number(code.slice(4, 7)) / 181;
   const parts: Partial<Record<Part, Scale>> = beard === 3 ? { ...STYLES[style], beard: all(1) } : STYLES[style];
   return {
+    name, seed, tone: code[0], tint: code[2],
     skin: SKINS['abcdef'.indexOf(code[0])], hair: HAIRS[code[2]], shoe: SHOES[r(5, 3)], style, beard, parts, brow: r(3, 6),
     tall, wide: [0.95, 1, 1.06, 1.12][Number(code[7])] / Math.sqrt(tall),
   };

@@ -235,6 +235,7 @@ def uri(im, fmt='JPEG', **k):
 
 if __name__ == '__main__':
     LIGHT = cloth_light(); data = {'morphs': [m[0] for m in MORPHS]}
+    data['joints'] = [[round(float(x), 4) for x in J[n]] for n in ('spine05', 'spine03', 'neck03', 'upperarm01.L', 'lowerarm01.L', 'upperarm01.R', 'lowerarm01.R', 'upperleg01.L', 'lowerleg01.L', 'foot.L', 'upperleg01.R', 'lowerleg01.R', 'foot.R')]; print(data['joints'])
     for lod, near in (('near', True), ('far', False)):
         parts, full, head, light = men(near)
         data[lod] = dict(men=pack(parts), hair=hairs(full, head, near)); print(lod, [len(m.tri) for m in parts], {k: len(base64.b64decode(v['idx'])) // 6 for k, v in data[lod]['hair'].items()}, flush=True)

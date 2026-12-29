@@ -3,9 +3,10 @@ import * as THREE from 'three';
 
 import { H, W } from '@/game/core';
 
-import { BONES, type Item, type Look, lookFor, makeAtlas, makeBody, makeSkeleton, paintCell, skinned, writeBones } from './body';
+import { BONES, type Item, type Look, lookFor, makeAtlas, makeBody, makeSkeleton, paintCell, setRest, skinned, writeBones } from './body';
 import { type Kits, REF_KIT } from './kits';
 import { ACT, type Frame, STRIDE } from './frame';
+import { JOINTS_AT, Men } from './men';
 import { applyPose, DUR, P, POSE_N, poseOf } from './pose';
 import { Quality, TIERS } from './quality';
 import { makeStadium, SKIES, type Sky, type Stadium } from './stadium';
@@ -114,7 +115,8 @@ export class World {
   private tmp = new THREE.Vector3();
   private axis = new THREE.Vector3();
 
-  private atlas: THREE.CanvasTexture;
+  private atlas: THREE.CanvasTexture | null = null;
+  private men: Men | null = null;
   private rain: THREE.LineSegments | null = null;
   private ref = { x: 6, z: 6, vx: 0, vz: 0, lx: 0, lv: 0 };
   private all: Float32Array;
@@ -139,6 +141,13 @@ export class World {
     this.boneTex = new THREE.DataTexture(this.boneData, BONES * 3, N, THREE.RGBAFormat, THREE.FloatType);
     this.all = new Float32Array(N * STRIDE);
     const items = actors.map((a) => this.item(a));
+    // yangi model hali ko'rib chiqilmoqda: faqat sinov belgisi bilan yoqiladi
+    if ((globalThis as { __men?: boolean }).__men) {
+      setRest(JOINTS_AT);
+      this.men = new Men(items, this.boneTex, shadowMaterial(light.shadow), SUN, graphics === 1, this.renderer.capabilities.getMaxAnisotropy());
+      this.shadows = this.men.shadows;
+      scene.add(this.men.group);
+    } else {
     this.atlas = makeAtlas(items, graphics === 1 ? 1 : 1.5);
     const geo = makeBody();
     geo.setAttribute('aWho', new THREE.InstancedBufferAttribute(Float32Array.from(actors.keys()), 1));
@@ -153,6 +162,7 @@ export class World {
     this.shadows.renderOrder = -5;
     men.frustumCulled = this.shadows.frustumCulled = false;
     scene.add(this.shadows, men);
+    }
     actors.forEach((actor, i) => {
       const bones = makeSkeleton();
       const root = new THREE.Group();
@@ -212,8 +222,11 @@ export class World {
   /** Almashtirilgan futbolchi: ismi, raqami va ko'rinishi qayta chiziladi. */
   repaint(i: number, a: Actor) {
     const it = this.item(a);
-    paintCell((this.atlas.image as HTMLCanvasElement).getContext('2d')!, i, it);
-    this.atlas.needsUpdate = true;
+    this.men?.repaint(i, it);
+    if (this.atlas) {
+      paintCell((this.atlas.image as HTMLCanvasElement).getContext('2d')!, i, it);
+      this.atlas.needsUpdate = true;
+    }
     this.bodies[i].actor = { ...a };
     this.bodies[i].parts = it.look.parts;
     setBuild(this.bodies[i].root, it);
@@ -282,6 +295,7 @@ export class World {
     this.moveCamera(f, dt, shot);
     this.bodies.forEach((b, i) => writeBones(b.bones, b.parts, this.boneData, i * BONES * 12, !this.blocks(b, i, shot)));
     this.boneTex.needsUpdate = true;
+    this.men?.detail(this.eye, (i) => this.bodies[i].root.position, this.quality.tier < 2 ? 2 : 5, 15);
     if (this.blobs.visible) {
       this.bodies.forEach((b, i) => this.blobs.setMatrixAt(i, this.blobAt.makeTranslation(b.root.position.x, 0.012, b.root.position.z)));
       this.blobs.instanceMatrix.needsUpdate = true;
