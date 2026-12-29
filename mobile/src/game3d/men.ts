@@ -228,6 +228,7 @@ function paintHead(c: CanvasRenderingContext2D, a: Art, look: Look, eye: string)
   const [tone, dark] = SKIN[look.tone];
   const hair = HAIR[look.tint];
   const root = look.style === 'C' && look.tint === 'y' ? [66, 46, 34] : hair;
+  const browK = Math.min(0.62, 105 / Math.max(...root)); // rang tusi buzilmasin
   const beard = [0, 0.3, 0.66, 0.95, 0, 0][look.beard];
   const scalp = STYLE[look.style][1];
   for (let i = 0; i < w * h; i++) {
@@ -241,7 +242,7 @@ function paintHead(c: CanvasRenderingContext2D, a: Art, look: Look, eye: string)
       let v = ((a.light[i * 4 + k] * (1 - dark) + a.dark[i * 4 + k] * dark) / 150) * tone[k];
       v += (root[k] * 0.85 - v) * s;
       v += (hair[k] * 0.72 - v) * b;
-      v += (Math.min(root[k] * 0.7, 120) - v) * e;
+      v += (root[k] * browK - v) * e;
       out.data[i * 4 + k] = v;
     }
     out.data[i * 4 + 3] = 255;
@@ -383,7 +384,7 @@ export class Men {
     const hair = { map: this.hairTex, vertexColors: true, alphaToCoverage: true, side: THREE.DoubleSide } as const;
     this.mats = {
       far: skin(new THREE.MeshLambertMaterial(body), bones, this.hide), near: skin(new THREE.MeshLambertMaterial(body), bones),
-      hairFar: skin(new THREE.MeshLambertMaterial({ ...hair, alphaTest: 0.3 }), bones, this.hide), hairNear: skin(new THREE.MeshLambertMaterial({ ...hair, alphaTest: 0.42 }), bones),
+      hairFar: skin(new THREE.MeshLambertMaterial({ ...hair, alphaTest: 0.3 }), bones, this.hide), hairNear: skin(new THREE.MeshLambertMaterial({ ...hair, alphaToCoverage: false, transparent: true, alphaTest: 0.06 }), bones),
     };
     this.far = new THREE.Mesh(new THREE.BufferGeometry(), this.mats.far);
     this.farHair = new THREE.Mesh(new THREE.BufferGeometry(), this.mats.hairFar);

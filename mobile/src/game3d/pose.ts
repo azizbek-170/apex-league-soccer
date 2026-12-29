@@ -58,7 +58,7 @@ function locomotion(o: Float32Array, phase: number, v: number, time: number, gk:
   o[P.shinR] = kr + 0.5 * ready;
   o[P.footL] = fl - 0.15 * ready;
   o[P.footR] = fr - 0.15 * ready;
-  o[P.thighLZ] = 0.06 + 0.12 * ready;
+  o[P.thighLZ] = 0.06 + 0.12 * ready - 0.12 * run * w; // yugurganda oyoqlar o'rta chiziqqa yaqin tushadi
   o[P.thighRZ] = -o[P.thighLZ];
   // yonga yurish: oyoqlar kengayib, keyin yig'iladi
   const cross = 0.34 * lat * w * Math.sin(a);
