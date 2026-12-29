@@ -153,6 +153,7 @@ function skin<T extends THREE.Material>(m: T, bones: THREE.DataTexture, hide?: {
     s.uniforms.uBones = { value: bones };
     if (hide) s.uniforms.uHide = hide;
     if (sun) s.uniforms.uSun = { value: sun };
+    s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.16;');
     s.vertexShader = s.vertexShader
       .replace(
         '#include <common>',
@@ -380,8 +381,8 @@ export class Men {
     this.hairTex.colorSpace = THREE.SRGBColorSpace;
     this.hairTex.flipY = false;
     this.hairTex.anisotropy = Math.min(4, aniso);
-    // emissiveMap: forma rangi soyada ham yorqin qoladi
-    const body = { map: this.atlas, emissive: '#ffffff', emissiveMap: this.atlas, emissiveIntensity: 0.16, side: THREE.DoubleSide } as const;
+    // skin() ichida o'z rangidan ozgina nur qo'shiladi: forma rangi soyada ham yorqin qoladi
+    const body = { map: this.atlas, side: THREE.DoubleSide } as const;
     const hair = { map: this.hairTex, vertexColors: true, alphaToCoverage: true, side: THREE.DoubleSide } as const;
     this.mats = {
       far: skin(new THREE.MeshLambertMaterial(body), bones, this.hide), near: skin(new THREE.MeshLambertMaterial(body), bones),
