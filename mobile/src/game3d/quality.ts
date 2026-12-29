@@ -2,9 +2,9 @@
 
 /** Sifat pog'onalari: 0 = eng yengil. blob: soya o'rniga oddiy dog', fans: hajmli muxlislar. */
 export const TIERS = [
-  { ratio: 0.75, shadows: false, fans: false },
-  { ratio: 0.85, shadows: true, fans: false },
-  { ratio: 1, shadows: true, fans: true },
+  { ratio: 0.85, shadows: false, fans: false },
+  { ratio: 1, shadows: true, fans: false },
+  { ratio: 1.15, shadows: true, fans: true },
   { ratio: 1.35, shadows: true, fans: true },
   { ratio: 1.8, shadows: true, fans: true },
 ] as const;
@@ -23,6 +23,9 @@ export class Quality {
   /** Yuklanish paytidagi qotishlar sifatga ta'sir qilmasin. */
   private warm = 4;
   private fixed = false;
+  /** 30 FPS da kutiladigan soniyalar: keyin 60 qayta sinaladi. Har muvaffaqiyatsiz sinovda uzayadi. */
+  private rest = 25;
+  private halfFor = 0;
 
   /** Foydalanuvchi tanlovi: 0 avtomatik, 1 yengil (30 FPS, batareyani tejaydi), 2 yuqori. */
   choose(g: 0 | 1 | 2) {
@@ -43,15 +46,26 @@ export class Quality {
       this.fast = 0;
       if (++this.slow < 2) return false;
       if (this.tier > 0) return this.set(this.tier - 1);
-      if (this.half) return false;
+      if (this.half || this.slow < 5) return false;
       // eng yengilida ham 60 ga yetmadi: 30 FPS, lekin soya va tiniqlik qaytadi
       this.half = true;
+      this.halfFor = 0;
       return this.set(2);
     }
-    if (!this.half && avgMs < 17.5 && workMs < 8) {
+    if (this.half) {
+      this.slow = 0;
+      if (++this.halfFor < this.rest || workMs > 11) return false;
+      this.half = false;
+      this.rest = Math.min(240, this.rest * 2.5);
+      return this.set(1);
+    }
+    if (avgMs < 19 && workMs < 10) {
       this.slow = 0;
       if (++this.fast >= this.wait && this.tier < TIERS.length - 1) return this.set(this.tier + 1);
-    } else this.slow = this.fast = 0;
+    } else {
+      this.slow = 0;
+      this.fast = Math.max(0, this.fast - 2);
+    }
     return false;
   }
 

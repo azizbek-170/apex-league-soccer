@@ -101,8 +101,14 @@ def cloth_light():
     return Image.fromarray((np.clip((.62 + .38 * a) * np.clip(r, .68, 1.2) * .84, 0, 1) * 255).astype('uint8'))
 
 
+_simp = simplify
+
+
 def men(near, tiny=False):
-    n = lambda a, b: a if near else (max(24, int(b * .28)) if tiny else b)   # tiny: faqat yerga tushadigan soya uchun
+    n = lambda a, b: a if near else (max(16, int(b * .3)) if tiny else b)   # tiny: faqat yerga tushadigan soya uchun
+    def simplify(m, count, lock=None):
+        if tiny: m.uv, m.uvi, lock = np.zeros((len(m.v), 2)), m.tri.copy(), None   # soyada tekstura choki yo'q
+        return _simp(m, count, lock)
     full = Mesh(pos, BASE.uv, BASE.tri, BASE.uvi, w13).normals(); isbody = BASE.grp == 'body'
     cen, uvc, dom = pos[BASE.tri].mean(1), BASE.uv[BASE.uvi].mean(1), w13[BASE.tri].mean(1).argmax(1)
     headuv = (uvc[:, 0] > .63) & (1 - uvc[:, 1] > .17) & (1 - uvc[:, 1] < .88)
@@ -121,16 +127,16 @@ def men(near, tiny=False):
         m = simplify(m, count, lock); m.uv = px(np.full(len(m.v), .4), np.full(len(m.v), .5), k) if flat else mapuv(m.uv, k); m.D = bodyD
         if mask is neck: m.v = m.v - m.n * (.016 * np.clip((1.535 - m.v[:, 1]) / .035, 0, 1))[:, None]
         out.append(m)
-    part(head, 'head', n(3600, 1050)); part(neck, 'skin', n(420, 110))
+    part(head, 'head', n(3600, 480)); part(neck, 'skin', n(420, 50))
     if near:
         eye = Mesh(fix(skin(EYE.fit(body), EYE.weights(W), mats)), mapuv(EYE.m.uv, 'eye'), EYE.m.tri, EYE.m.uvi, EYE.weights(w13)).normals(); eye.D = clothD(EYE); out.append(eye)
-    part(arm, 'skin', n(1100, 380)); part(knee, 'skin', n(260, 110))
+    part(arm, 'skin', n(1100, 200)); part(knee, 'skin', n(260, 60))
     s = full.keep(shin); rim = np.zeros(len(s.v), bool); rim[list(rim_of(s))] = True
-    s = simplify(s, n(420, 190), rim & (s.v[:, 1] > .3)); s.v = s.v + s.n * .007; s.v[rim & (s.v[:, 1] > .3), 1] = sock + .008
+    s = simplify(s, n(420, 120), rim & (s.v[:, 1] > .3)); s.v = s.v + s.n * .007; s.v[rim & (s.v[:, 1] > .3), 1] = sock + .008
     s.uv = px(np.full(len(s.v), .5), (sock + .01 - s.v[:, 1]) / sock, 'sock'); s.uvi = s.tri; out.append(s)
     sw = SHOE.weights(w13); shoe = Mesh(fix(sh0), SHOE.m.uv, SHOE.m.tri, SHOE.m.uvi, sw).normals()
     c = B.comp(shoe, None); size = {i: (c[shoe.tri[:, 0]] == i).sum() for i in np.unique(c)}
-    shoe = simplify(shoe.keep(np.isin(c[shoe.tri[:, 0]], sorted(size, key=size.get)[-2:])), n(800, 340)); shoe.uv = mapuv(shoe.uv, 'shoe'); out.append(shoe)
+    shoe = simplify(shoe.keep(np.isin(c[shoe.tri[:, 0]], sorted(size, key=size.get)[-2:])), n(800, 170)); shoe.uv = mapuv(shoe.uv, 'shoe'); out.append(shoe)
     # futbolka
     sw = SUIT.weights(w13); suit = Mesh(fix(skin(SUIT.fit(body), SUIT.weights(W), mats)), SUIT.m.uv, SUIT.m.tri, SUIT.m.uvi, sw)
     up = suit.uv[suit.uvi].mean(1)[:, 1] > 1 - .41; shirt, pants = suit.keep(up), suit.keep(~up)
@@ -152,7 +158,7 @@ def men(near, tiny=False):
     x, y, z = shirt.v.T; a, b, lo, hi = TORSO; ty = (hi - y) / (hi - lo)
     old = planar(shirt, None, dict(front=(~sl & (fz >= 0), (x - a) / (b - a), ty), back=(~sl & (fz < 0), (b - x) / (b - a), ty), sleeve=(sl, (z - SLEEVE[0]) / (SLEEVE[1] - SLEEVE[0]), (SLEEVE[3] - y) / (SLEEVE[3] - SLEEVE[2]))))
     light = bake(shirt, old, LIGHT) if near else None
-    out.append(simplify(shirt, n(1500, 560)))
+    out.append(simplify(shirt, n(1500, 330)))
     # shorti
     pv = pants.v.copy(); y0 = pv[:, 1]; pants = pants.keep(pants.v[pants.tri][:, :, 1].max(1) > hem)
     pv[:, 1] = np.maximum(y0, hem); tt = np.clip((.90 - pv[:, 1]) / (.90 - hem), 0, 1); lx = np.sign(pv[:, 0]) * .096
@@ -163,7 +169,7 @@ def men(near, tiny=False):
     fz = pants.n[pants.tri][:, :, 2].mean(1); x, y, z = pants.v.T; a, b, lo, hi = SHORT; ty = (hi - y) / (hi - lo)
     old = planar(pants, None, dict(shortF=(fz >= 0, (x - a) / (b - a), ty), shortB=(fz < 0, (b - x) / (b - a), ty)))
     if near: light = np.maximum(light, bake(pants, old, LIGHT))
-    out.append(simplify(pants, n(620, 260)))
+    out.append(simplify(pants, n(620, 150)))
     for i, m in enumerate(out):
         m.bias = np.zeros(len(m.v))
         if i == len(out) - 2: m.bias = np.clip((1.06 - m.v[:, 1]) / .1, 0, 1) * (m.w[:, [ARML, ARMR]].sum(1) < .3)
@@ -210,11 +216,11 @@ def hairs(full, head, near):
         uv, a = sph(reg, rep); ta = a[m.tri]; seam = ta.max(1) - ta.min(1) > .5; r = []
         for i in range(layers):
             o = off * (i + 1) / layers; v = q + (.5 * full.n + .5 * d / l[:, None]) * o[:, None]
-            h = Mesh(v, uv, m.tri, m.tri + len(q) * (seam[:, None] & (ta < .5)), full.w).normals(); h.D = bodyD; r.append(simplify(h, n(count or 1200, 300)))
+            h = Mesh(v, uv, m.tri, m.tri + len(q) * (seam[:, None] & (ta < .5)), full.w).normals(); h.D = bodyD; r.append(simplify(h, n(count or 1200, 200)))
         return r
     top = np.clip((q[:, 1] - f['eye'][1] - .03) / .07, 0, 1); rise = np.clip(up / .022, 0, 1) ** .6
     bump = np.sin(q[:, 0] * 330 + 2 * np.sin(q[:, 1] * 120)) * np.sin(q[:, 1] * 300 + 1) + np.sin(q[:, 2] * 310 + 2 * np.sin(q[:, 0] * 140))
-    out['short'] = [mesh('short02', 1.01, n(1300, 360))]; out['messy'] = [mesh('short01', 1.01, n(1500, 380))]; out['slick'] = [mesh('short04', 1.03, n(1050, 380))]
+    out['short'] = [mesh('short02', 1.01, n(1300, 240))]; out['messy'] = [mesh('short01', 1.01, n(1500, 260))]; out['slick'] = [mesh('short04', 1.03, n(1050, 250))]
     out['fade'] = shell('extra', .8, rise * (.002 + .013 * top) + .0012, .022, 900, 2 if near else 1)
     out['curl'] = shell('afro01', .5, rise * (.010 + .017 * top + .0030 * bump) + .001)
     out['afro'] = shell('afro01', .5, rise * (.030 + .022 * top + .004 * bump) + .001)
@@ -227,7 +233,7 @@ def hairs(full, head, near):
     # soqol qobig'i
     jaw = head & B.beard_mask(cen, J) & (full.n[BASE.tri].mean(1)[:, 1] < .55); X, Y, ww, hh = HR['extra']; g = []
     for o in ((.003, .006) if near else (.005,)):
-        m = simplify(full.keep(jaw), n(800, 160)); m.v = m.v + m.n * o; r = m.v
+        m = simplify(full.keep(jaw), n(800, 100)); m.v = m.v + m.n * o; r = m.v
         m.uv = np.c_[(X + 6 + (np.arctan2(r[:, 0], r[:, 2]) / np.pi + 1) / 2 * (ww - 12)) / HW, (Y + 6 + np.clip((1.68 - r[:, 1]) / .2, 0, 1) * (hh - 12)) / HH]; m.uvi = m.tri; m.D = bodyD; g.append(m)
     out['beard'] = g
     return {k: pack(v) for k, v in out.items()}

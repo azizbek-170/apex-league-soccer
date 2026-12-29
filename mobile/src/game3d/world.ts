@@ -304,7 +304,7 @@ export class World {
     this.moveCamera(f, dt, shot);
     this.bodies.forEach((b, i) => writeBones(b.bones, b.parts, this.boneData, i * BONES * 12, !this.blocks(b, i, shot)));
     this.boneTex.needsUpdate = true;
-    this.men?.detail(this.eye, (i) => this.bodies[i].root.position, this.quality.tier < 2 ? 2 : 5, 15);
+    this.men?.detail(this.eye, (i) => this.bodies[i].root.position, shot.kind === 'play' ? 0 : this.quality.tier < 2 ? 2 : 5, 15); // o'yin kamerasi uzoq: yengil model yetadi
     if (this.blobs.visible) {
       this.bodies.forEach((b, i) => this.blobs.setMatrixAt(i, this.blobAt.makeTranslation(b.root.position.x, 0.012, b.root.position.z)));
       this.blobs.instanceMatrix.needsUpdate = true;
