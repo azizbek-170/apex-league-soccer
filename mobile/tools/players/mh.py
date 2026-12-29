@@ -268,6 +268,7 @@ def _simplify(m, count, lock, flip):
         for p in around:
             if of.get(p): push(p)
     r = Mesh(m.v, m.uv, tri[alive], uvi[alive], m.w); r.n = m.n
+    if hasattr(m, 'D'): r.D = m.D
     return r
 
 

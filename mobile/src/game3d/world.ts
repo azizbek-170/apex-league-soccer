@@ -147,6 +147,7 @@ export class World {
       this.men = new Men(items, this.boneTex, shadowMaterial(light.shadow), SUN, graphics === 1, this.renderer.capabilities.getMaxAnisotropy());
       this.shadows = this.men.shadows;
       scene.add(this.men.group);
+      (globalThis as { __world?: World }).__world = this;
     } else {
     this.atlas = makeAtlas(items, graphics === 1 ? 1 : 1.5);
     const geo = makeBody();

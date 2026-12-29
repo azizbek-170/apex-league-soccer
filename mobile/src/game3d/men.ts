@@ -197,7 +197,7 @@ const picture = (src: string) =>
     i.onerror = no;
     i.src = src;
   });
-type Art = { cloth: HTMLImageElement; skin: HTMLImageElement; shoe: HTMLImageElement; eyes: Record<string, HTMLImageElement>; mask: Uint8ClampedArray; light: Uint8ClampedArray; dark: Uint8ClampedArray };
+type Art = { cloth: HTMLImageElement; skin: Uint8ClampedArray; shoe: HTMLImageElement; eyes: Record<string, HTMLImageElement>; mask: Uint8ClampedArray; light: Uint8ClampedArray; dark: Uint8ClampedArray };
 let art: Promise<Art> | null = null;
 function loadArt() {
   const pixels = async (src: string) => {
@@ -209,7 +209,7 @@ function loadArt() {
     return c.getImageData(0, 0, im.width, im.height).data;
   };
   art ??= (async () => {
-    const [cloth, skinIm, shoe, mask, light, dark, ...eyes] = await Promise.all([picture(D.cloth), picture(D.skin), picture(D.shoe), pixels(D.mask), pixels(D.light), pixels(D.dark), ...Object.values(D.eyes).map(picture)]);
+    const [cloth, skinIm, shoe, mask, light, dark, ...eyes] = await Promise.all([picture(D.cloth), pixels(D.skin), picture(D.shoe), pixels(D.mask), pixels(D.light), pixels(D.dark), ...Object.values(D.eyes).map(picture)]);
     return { cloth, skin: skinIm, shoe, mask, light, dark, eyes: Object.fromEntries(Object.keys(D.eyes).map((k, i) => [k, eyes[i]])) };
   })();
   return art;
@@ -240,7 +240,7 @@ function paintHead(c: CanvasRenderingContext2D, a: Art, look: Look, eye: string)
       let v = ((a.light[i * 4 + k] * (1 - dark) + a.dark[i * 4 + k] * dark) / 150) * tone[k];
       v += (root[k] * 0.85 - v) * s;
       v += (hair[k] * 0.72 - v) * b;
-      v += (Math.min(hair[k] * 0.7, 120) - v) * e;
+      v += (Math.min(root[k] * 0.7, 120) - v) * e;
       out.data[i * 4 + k] = v;
     }
     out.data[i * 4 + 3] = 255;
@@ -270,11 +270,16 @@ function paintCell(c: CanvasRenderingContext2D, i: number, it: Item, a: Art) {
   const blond = 'yw'.includes(look.tint);
   paintHead(c, a, look, 'ab'.includes(look.tone) ? (blond ? 'lightblue' : ['brown', 'green', 'grey'][look.seed % 3]) : 'brown');
   // teri: qo'l, tizza, bo'yin
-  c.drawImage(a.skin, ...R.skin);
-  c.globalCompositeOperation = 'multiply';
-  c.fillStyle = css(SKIN[look.tone][0].map((v) => Math.min(255, v * 1.7)));
+  const tone = SKIN[look.tone][0];
+  c.fillStyle = css(tone);
   c.fillRect(R.skin[0] - 2, R.skin[1] - 2, R.skin[2] + 4, R.skin[3] + 4);
-  c.globalCompositeOperation = 'source-over';
+  const [sw0, sh0] = [R.skin[2], R.skin[3]];
+  const px = c.createImageData(sw0, sh0);
+  for (let j = 0; j < a.skin.length; j++) px.data[j] = j % 4 === 3 ? 255 : (a.skin[j] / 150) * tone[j % 4];
+  const cv = document.createElement('canvas');
+  [cv.width, cv.height] = [sw0, sh0];
+  cv.getContext('2d')!.putImageData(px, 0, 0);
+  c.drawImage(cv, R.skin[0], R.skin[1]);
   shirt(c, R.back, kit, it, true);
   shirt(c, R.front, kit, it, false);
   c.fillStyle = kit.shirt;
@@ -290,7 +295,11 @@ function paintCell(c: CanvasRenderingContext2D, i: number, it: Item, a: Art) {
   }
   // mato burmalari va soyasi
   c.globalCompositeOperation = 'multiply';
-  for (const r of [R.back, R.front, R.sleeve, R.shortF, R.shortB]) c.drawImage(a.cloth, ...r, ...r);
+  for (const r of [R.back, R.front, R.sleeve, R.shortF, R.shortB]) {
+    c.globalAlpha = r === R.shortF || r === R.shortB ? 0.5 : 1;
+    c.drawImage(a.cloth, ...r, ...r);
+  }
+  c.globalAlpha = 1;
   c.globalCompositeOperation = 'source-over';
   const [sx, sy, sw, sh] = R.sock;
   c.fillStyle = kit.socks;
@@ -316,15 +325,15 @@ function shirt(c: CanvasRenderingContext2D, r: Rect, kit: Kit, it: Item, back: b
   c.fillRect(x0, y0, w, h);
   if (kit.pattern === 'halves') {
     c.fillStyle = shade(kit.shirt, 0.62);
-    for (let i = -2; i <= 2; i++) c.fillRect(X(i * 0.1 - 0.025), y0, X(0.05) - X(0), h);
+    for (let i = -1; i <= 1; i++) c.fillRect(X(i * 0.1 - 0.025), y0, X(0.05) - X(0), h);
   } else if (kit.pattern === 'hoops') {
     c.fillStyle = shade(kit.shirt, 0.7);
     for (let i = 0; i < 4; i++) c.fillRect(x0, Y(1.36 - i * 0.12), w, Y(0) - Y(0.05));
   }
   c.strokeStyle = kit.trim;
-  c.lineWidth = Y(0) - Y(0.02);
+  c.lineWidth = Y(0) - Y(0.036);
   c.beginPath();
-  c.ellipse(X(0), Y(back ? 1.58 : 1.565), X(0.082) - X(0), Y(0) - Y(back ? 0.05 : 0.075), 0, 0, 7);
+  c.ellipse(X(0), Y(back ? 1.58 : 1.565), X(0.082) - X(0), Y(0) - Y(back ? 0.045 : 0.066), 0, 0, 7);
   c.stroke();
   if (it.number > 0) {
     c.textAlign = 'center';

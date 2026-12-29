@@ -26,6 +26,7 @@ def morph(parts):
         if n in ('afr', 'asi'):
             for r, k in ((dict(afr='african', asi='asian')[n], 1), ('caucasian', -1)):
                 i, x = target(f'macrodetails/{r}-male-young'); d[i] += x * k
+            mid = (w13[:, HEAD] > .3) & (w13[:, HEAD] < .7) & np.isin(np.arange(len(d)), BASE.tri[BASE.grp == 'body']); d -= d[mid].mean(0)   # bo'y farqi emas, faqat bosh shakli
         else:
             a, _, r = n.partition('/')
             for s in (['l-' + r, 'r-' + r] if a in ('eyes', 'cheek', 'ears') else [r]):
@@ -115,7 +116,9 @@ def men(near):
     def part(mask, k, count):
         m = full.keep(mask); lock = np.zeros(len(m.v), bool)
         if k == 'head' or mask is neck: lock[list(rim_of(m))] = near
-        m = simplify(m, count, lock); m.uv = mapuv(m.uv, k); m.D = bodyD
+        flat = k == 'skin' and not near   # uzoqda teri bir tekis: tirnoq choklari kerak emas
+        if flat: m.uvi = m.tri
+        m = simplify(m, count, lock); m.uv = px(np.full(len(m.v), .4), np.full(len(m.v), .5), k) if flat else mapuv(m.uv, k); m.D = bodyD
         if mask is neck: m.v = m.v - m.n * (.016 * np.clip((1.535 - m.v[:, 1]) / .035, 0, 1))[:, None]
         out.append(m)
     part(head, 'head', n(3600, 1050)); part(neck, 'skin', n(420, 110))
@@ -212,7 +215,7 @@ def hairs(full, head, near):
     bump = np.sin(q[:, 0] * 330 + 2 * np.sin(q[:, 1] * 120)) * np.sin(q[:, 1] * 300 + 1) + np.sin(q[:, 2] * 310 + 2 * np.sin(q[:, 0] * 140))
     out['short'] = [mesh('short02', 1.01, n(1300, 360))]; out['messy'] = [mesh('short01', 1.01, n(1500, 380))]; out['slick'] = [mesh('short04', 1.03, n(1050, 380))]
     out['fade'] = shell('extra', .8, rise * (.002 + .013 * top) + .0012, .022, 900, 2 if near else 1)
-    out['curl'] = shell('afro01', .5, rise * (.007 + .015 * top + .0026 * bump) + .001)
+    out['curl'] = shell('afro01', .5, rise * (.010 + .017 * top + .0030 * bump) + .001)
     out['afro'] = shell('afro01', .5, rise * (.030 + .022 * top + .004 * bump) + .001)
     # orqaga bog'langan tugun
     u, t2 = np.meshgrid(np.linspace(0, 1, n(11, 8)), np.linspace(0, 1, n(8, 6))); nu, nv = u.shape[1], u.shape[0]; a, b = u.ravel() * 2 * np.pi, t2.ravel() * np.pi
