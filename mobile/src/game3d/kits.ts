@@ -1,7 +1,7 @@
 // Formalar: faqat oddiy ranglar, klub belgilari va naqshlari ishlatilmaydi.
 import type { Kit } from './body';
 
-type Pal = [shirt: string, trim: string, shorts: string, pattern?: Kit['pattern']];
+type Pal = [shirt: string, trim: string, shorts: string, pattern?: Kit['pattern'], socks?: string];
 const RED = '#d5202c', WHITE = '#f2f4f8', BLACK = '#17191f', SKY = '#6fb7ec', BLUE = '#1f55cf', NAVY = '#182a5c';
 const YELLOW = '#f7d117', WINE = '#7c1733', ORANGE = '#f2612b', GREEN = '#1e9a50', PURPLE = '#6a2fa8';
 
@@ -24,11 +24,11 @@ const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
 const lum = (h: string) => rgb(h).reduce((s, v, i) => s + v * [0.3, 0.59, 0.11][i], 0);
 const gap = (a: string, b: string) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i]));
 
-const make = ([shirt, trim, shorts, pattern = 'plain']: Pal): Kit => ({
-  shirt, trim, shorts, socks: shirt, pattern, number: lum(shirt) > 140 ? '#14161c' : '#ffffff',
+const make = ([shirt, trim, shorts, pattern = 'plain', socks = shirt]: Pal): Kit => ({
+  shirt, trim, shorts, socks, pattern, number: lum(shirt) > 140 ? '#14161c' : '#ffffff',
 });
 
-const HOME: Pal = ['#1f5fe0', WHITE, WHITE, 'halves'];
+const HOME: Pal = ['#1c49dc', WHITE, WHITE, 'plain', '#ff5a1f'];
 /** Maydon yashil, shuning uchun darvozabonlar undan ham, o'yinchilardan ham ajralib tursin. */
 const KEEPERS: Pal[] = [['#d9e021', BLACK, BLACK], ['#c23bd1', WHITE, '#3a1140'], [ORANGE, BLACK, BLACK], ['#23c4c9', BLACK, '#0c4a4d'], [BLACK, WHITE, BLACK]];
 

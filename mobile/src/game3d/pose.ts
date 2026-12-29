@@ -41,12 +41,12 @@ function locomotion(o: Float32Array, phase: number, v: number, time: number, gk:
   const run = clamp01((v - 1.5) / 6);
   const a = phase * Math.PI * 2;
   const side = Math.min(1, Math.abs(lat));
-  const amp = w * (0.42 + 0.52 * run) * (1 - 0.65 * side);
+  const amp = w * (0.4 + 0.34 * run) * (1 - 0.65 * side);
   const kneeUp = w * (0.55 + 1.15 * run);
   const leg = (ph: number) => {
     const s = Math.sin(ph);
-    const swing = Math.max(0, Math.cos(ph + 0.35));
-    return [-amp * s - 0.1 * w - 0.2 * run * w, 0.12 + 0.14 * run + kneeUp * swing, 0.25 * w * Math.max(0, -s)];
+    const swing = Math.max(0, Math.cos(ph - 0.55));
+    return [-amp * s - 0.12 * w - 0.3 * run * w, 0.14 + 0.16 * run + kneeUp * swing, 0.25 * w * Math.max(0, -s)];
   };
   const breathe = Math.sin(time * 1.9) * 0.02;
   const ready = (1 - w) * (gk ? 1 : 0.35);
@@ -71,7 +71,7 @@ function locomotion(o: Float32Array, phase: number, v: number, time: number, gk:
   o[P.armRX] = -sw - 0.1 - 0.25 * ready;
   o[P.armLZ] = 0.14 + 0.1 * run + (gk ? 0.45 * (1 - w) : 0.05 * ready);
   o[P.armRZ] = -o[P.armLZ];
-  o[P.foreL] = -(0.25 + w * (0.5 + 0.85 * run) + (gk ? 0.6 * (1 - w) : 0));
+  o[P.foreL] = -(0.25 + w * (0.55 + 1.05 * run) + (gk ? 0.6 * (1 - w) : 0));
   o[P.foreR] = o[P.foreL];
   o[P.rx] = 0.03 + 0.12 * run + 0.12 * ready;
   o[P.rz] = 0.035 * idle;

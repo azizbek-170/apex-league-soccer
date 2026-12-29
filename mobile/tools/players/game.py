@@ -34,7 +34,7 @@ def morph(parts):
     return d
 
 
-body = shape(RACE, .35, {})
+body = shape(RACE, .75, {})
 mats, J = pose_matrices(body)
 w13 = W @ MAP
 sh0 = skin(SHOE.fit(body), SHOE.weights(W), mats); raw = skin(body, W, mats)
@@ -101,8 +101,8 @@ def cloth_light():
     return Image.fromarray((np.clip((.62 + .38 * a) * np.clip(r, .68, 1.2) * .84, 0, 1) * 255).astype('uint8'))
 
 
-def men(near):
-    n = lambda a, b: a if near else b
+def men(near, tiny=False):
+    n = lambda a, b: a if near else (max(24, int(b * .28)) if tiny else b)   # tiny: faqat yerga tushadigan soya uchun
     full = Mesh(pos, BASE.uv, BASE.tri, BASE.uvi, w13).normals(); isbody = BASE.grp == 'body'
     cen, uvc, dom = pos[BASE.tri].mean(1), BASE.uv[BASE.uvi].mean(1), w13[BASE.tri].mean(1).argmax(1)
     headuv = (uvc[:, 0] > .63) & (1 - uvc[:, 1] > .17) & (1 - uvc[:, 1] < .88)
@@ -143,7 +143,8 @@ def men(near):
         elif y < 1.2: move[i] = np.array([x * .985, .915, z * 1.04 + .004]) - v[i]
         else: move[i] = np.zeros(3)
     pin = np.zeros(len(v), bool); pin[ii] = (arms[ii] < .02) & (v[ii, 1] > 1.22)
-    shirt.v = spread(shirt, pin, move); shirt.normals()
+    shirt.v = spread(shirt, pin, move)
+    waist = np.exp(-((shirt.v[:, 1] - 1.05) / .10) ** 2) * (arms < .3); shirt.v[:, 0] *= 1 - .085 * waist; shirt.normals()   # belga yopishgan
     w = shirt.w.copy(); w[:, HIPS] += w[:, THL:].sum(1); w[:, THL:] = 0
     low = 1 - np.clip((shirt.v[:, 1] - .90) / .14, 0, 1); side = .5 + .5 * np.clip(shirt.v[:, 0] / .07, -1, 1); kk = .2 * low * (arms < .3)
     w *= (1 - kk)[:, None]; w[:, THL] += side * kk; w[:, THR] += (1 - side) * kk; shirt.w = w
@@ -245,6 +246,9 @@ if __name__ == '__main__':
         if near:
             maps = B.head_maps(full, head, J, dict(brow=1.05)); L = Image.fromarray((np.clip(light, 0, 1) * 255).astype('uint8'))
             g = np.asarray(L, float); hole = g < 20; g[hole] = 205; data['cloth'] = uri(Image.fromarray(g.astype('uint8')).resize((CW, CH), Image.LANCZOS), quality=88)
+    parts = men(False, True)[0]
+    for m in parts: m.D = None
+    data['shade'] = pack(parts); print('soya', sum(len(m.tri) for m in parts))
     hw, hh = RECT['head'][2:]; ch = lambda m, r: Image.fromarray((m * 255).astype('uint8')).filter(ImageFilter.GaussianBlur(r)).resize((hw, hh), Image.LANCZOS)
     data['mask'] = uri(Image.merge('RGB', [ch(maps['beard'], 2.6), ch(maps['brow'], .9), ch(maps['scalp'], 5)]), 'PNG', optimize=True)
     for k, p in (('light', 'young_caucasian_male/young_lightskinned_male_diffuse.png'), ('dark', 'young_african_male/young_darkskinned_male_diffuse.png')):

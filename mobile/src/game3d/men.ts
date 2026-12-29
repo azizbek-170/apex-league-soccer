@@ -9,7 +9,7 @@ type Morph = { i: string; d: string; s: number } | null;
 type Packed = { n: number; pos: string; nor: string; uv: string; bone: string; idx: string; m: Morph[] };
 type Data = {
   morphs: string[]; joints: number[][]; near: { men: Packed; hair: Record<string, Packed> }; far: { men: Packed; hair: Record<string, Packed> };
-  cloth: string; mask: string; light: string; dark: string; skin: string; eyes: Record<string, string>; shoe: string; hair: string;
+  shade: Packed; cloth: string; mask: string; light: string; dark: string; skin: string; eyes: Record<string, string>; shoe: string; hair: string;
 };
 const D = raw as unknown as Data;
 /** Suyaklarning tinch holati (metr). Tos va ko'krak eski pozalar bilan bir xil balandlikda. */
@@ -153,7 +153,7 @@ function skin<T extends THREE.Material>(m: T, bones: THREE.DataTexture, hide?: {
     s.uniforms.uBones = { value: bones };
     if (hide) s.uniforms.uHide = hide;
     if (sun) s.uniforms.uSun = { value: sun };
-    s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.16;');
+    s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.3;');
     s.vertexShader = s.vertexShader
       .replace(
         '#include <common>',
@@ -290,9 +290,6 @@ function paintCell(c: CanvasRenderingContext2D, i: number, it: Item, a: Art) {
   for (const r of [R.shortF, R.shortB]) {
     c.fillStyle = kit.shorts;
     c.fillRect(r[0] - 1, r[1] - 2, r[2] + 2, r[3] + 4);
-    c.fillStyle = kit.trim === kit.shorts ? kit.shirt : kit.trim;
-    c.fillRect(r[0], r[1], r[2] * 0.13, r[3] + 2);
-    c.fillRect(r[0] + r[2] * 0.87, r[1], r[2] * 0.13, r[3] + 2);
   }
   // mato burmalari va soyasi
   c.globalCompositeOperation = 'multiply';
@@ -332,7 +329,7 @@ function shirt(c: CanvasRenderingContext2D, r: Rect, kit: Kit, it: Item, back: b
     for (let i = 0; i < 4; i++) c.fillRect(x0, Y(1.36 - i * 0.12), w, Y(0) - Y(0.05));
   }
   c.strokeStyle = kit.trim;
-  c.lineWidth = Y(0) - Y(0.036);
+  c.lineWidth = Y(0) - Y(0.022);
   c.beginPath();
   c.ellipse(X(0), Y(back ? 1.58 : 1.565), X(0.082) - X(0), Y(0) - Y(back ? 0.045 : 0.066), 0, 0, 7);
   c.stroke();
@@ -342,10 +339,10 @@ function shirt(c: CanvasRenderingContext2D, r: Rect, kit: Kit, it: Item, back: b
     c.fillStyle = kit.number;
     const px = (m: number) => Y(0) - Y(m);
     if (back) {
-      c.font = `bold ${px(0.052)}px sans-serif`;
+      c.font = `900 ${px(0.056)}px sans-serif`;
       c.fillText(it.name.toUpperCase().slice(0, 13), X(0), Y(1.415), X(0.27) - X(0));
-      c.font = `bold ${px(0.27)}px sans-serif`;
-      c.fillText(String(it.number), X(0), Y(1.235), X(0.26) - X(0));
+      c.font = `900 ${px(0.31)}px sans-serif`;
+      c.fillText(String(it.number), X(0), Y(1.22), X(0.25) - X(0));
     } else {
       c.font = `bold ${px(0.09)}px sans-serif`;
       c.fillText(String(it.number), X(0), Y(1.33));
@@ -358,7 +355,7 @@ type Close = { men: THREE.Mesh; hair: THREE.Mesh | null };
 
 export class Men {
   readonly group = new THREE.Group();
-  readonly shadows: THREE.Mesh;
+  readonly shadows = new THREE.Group();
   private cv = document.createElement('canvas');
   private atlas: THREE.CanvasTexture;
   private hairTex: THREE.Texture;
@@ -369,7 +366,7 @@ export class Men {
   private hide = { value: new Float32Array(COLS * ROWS) };
   private rank: { i: number; d: number }[];
 
-  constructor(private items: Item[], bones: THREE.DataTexture, shadow: THREE.Material, sun: THREE.Vector2, lite: boolean, aniso: number) {
+  constructor(private items: Item[], bones: THREE.DataTexture, shadow: (ref: number) => THREE.Material, suns: THREE.Vector2[], lite: boolean, aniso: number) {
     const k = lite ? 0.75 : 1;
     this.cv.width = CW * COLS * k;
     this.cv.height = CH * ROWS * k;
@@ -390,9 +387,18 @@ export class Men {
     };
     this.far = new THREE.Mesh(new THREE.BufferGeometry(), this.mats.far);
     this.farHair = new THREE.Mesh(new THREE.BufferGeometry(), this.mats.hairFar);
-    this.shadows = new THREE.Mesh(this.far.geometry, skin(shadow, bones, undefined, sun));
-    this.shadows.renderOrder = -5;
-    for (const m of [this.far, this.farHair, this.shadows]) m.frustumCulled = false;
+    // soya uchun alohida juda yengil model
+    const low = open(D.shade);
+    const shade = new Pile(items.map(() => low));
+    items.forEach((_, i) => shade.add(low, i, {}, null));
+    const ground = shade.geometry(false);
+    suns.forEach((sun, i) => {
+      const m = new THREE.Mesh(ground, skin(shadow(i + 1), bones, undefined, sun));
+      m.renderOrder = -5;
+      m.frustumCulled = false;
+      this.shadows.add(m);
+    });
+    this.far.frustumCulled = this.farHair.frustumCulled = false;
     this.rebuild();
     this.group.add(this.shadows, this.far, this.farHair);
     this.rank = items.map((_, i) => ({ i, d: 0 }));
@@ -420,7 +426,7 @@ export class Men {
     const all = this.items.map((_, i) => i);
     this.far.geometry.dispose();
     this.farHair.geometry.dispose();
-    this.far.geometry = this.shadows.geometry = this.pile(all, 'far', false)!;
+    this.far.geometry = this.pile(all, 'far', false)!;
     this.farHair.geometry = this.pile(all, 'far', true) ?? new THREE.BufferGeometry();
   }
 

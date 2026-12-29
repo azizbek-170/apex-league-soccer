@@ -22,6 +22,8 @@ export type Shot =
 
 /** Yorug'lik yo'nalishi: soya shu tomonga cho'ziladi (balandlikning ulushi). */
 const SUN = new THREE.Vector2(-0.75, -0.45);
+/** Projektorlar to'rt burchakdan: har futbolchidan to'rtta yumshoq soya. */
+const FLOODS = [SUN, new THREE.Vector2(0.95, -0.55), new THREE.Vector2(-1.05, 0.5), new THREE.Vector2(0.8, 0.62)];
 /** Kamera markazida ekran eniga sig'adigan masofa (m). */
 const VIEW_WIDTH = 31;
 const CAM_BACK = 25;
@@ -36,10 +38,10 @@ const lerpAngle = (a: number, b: number, k: number) => {
 const clamp = THREE.MathUtils.clamp;
 
 /** Stencil: tananing ustma-ust tushgan bo'laklari soyani ikki marta qoraytirmaydi. */
-const shadowMaterial = (opacity: number) =>
+const shadowMaterial = (opacity: number, ref = 1) =>
   new THREE.MeshBasicMaterial({
     color: '#04140a', transparent: true, opacity, depthWrite: false,
-    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
+    stencilWrite: true, stencilRef: ref, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
   });
 
 function ballTexture() {
@@ -94,7 +96,7 @@ export class World {
   readonly camera = new THREE.PerspectiveCamera(35, 2, 0.5, 260);
   private scene = new THREE.Scene();
   private bodies: Body[] = [];
-  private shadows: THREE.Mesh;
+  private shadows: THREE.Object3D;
   private boneData: Float32Array<ArrayBuffer>;
   private boneTex: THREE.DataTexture;
   private stadium: Stadium;
@@ -132,6 +134,10 @@ export class World {
     const sun = new THREE.DirectionalLight(sky === 'evening' ? '#ffd9b0' : '#ffffff', light.sun);
     sun.position.set(0.75, 1, 0.45);
     scene.add(sun);
+    // qarama-qarshi tomondagi projektor: gavda chetlari qorayib qolmaydi
+    const fill = new THREE.DirectionalLight('#dfe8ff', light.sun * (light.glow ? 0.55 : 0.25));
+    fill.position.set(-0.8, 0.7, -0.5);
+    scene.add(fill);
     this.stadium = makeStadium(this.renderer.capabilities.getMaxAnisotropy(), sky, kits.home.shirt);
     scene.add(this.stadium.group);
 
@@ -144,7 +150,7 @@ export class World {
     // yangi model hali ko'rib chiqilmoqda: faqat sinov belgisi bilan yoqiladi
     if ((globalThis as { __men?: boolean }).__men) {
       setRest(JOINTS_AT);
-      this.men = new Men(items, this.boneTex, shadowMaterial(light.shadow), SUN, graphics === 1, this.renderer.capabilities.getMaxAnisotropy());
+      this.men = new Men(items, this.boneTex, (ref) => shadowMaterial(light.shadow, ref), light.glow ? FLOODS : [SUN], graphics === 1, this.renderer.capabilities.getMaxAnisotropy());
       this.shadows = this.men.shadows;
       scene.add(this.men.group);
       (globalThis as { __world?: World }).__world = this;
@@ -284,6 +290,7 @@ export class World {
     const t = TIERS[this.quality.tier];
     this.renderer.setPixelRatio(this.ratio());
     this.shadows.visible = t.shadows;
+    if (this.men) this.men.shadows.children.forEach((m, i) => (m.visible = i < (this.quality.tier > 2 ? 4 : 2)));
     this.blobs.visible = !t.shadows;
     this.stadium.setFans(t.fans);
   }
