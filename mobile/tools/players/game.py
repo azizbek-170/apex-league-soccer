@@ -144,7 +144,7 @@ def men(near, tiny=False):
         else: move[i] = np.zeros(3)
     pin = np.zeros(len(v), bool); pin[ii] = (arms[ii] < .02) & (v[ii, 1] > 1.22)
     shirt.v = spread(shirt, pin, move)
-    waist = np.exp(-((shirt.v[:, 1] - 1.05) / .10) ** 2) * (arms < .3); shirt.v[:, 0] *= 1 - .085 * waist; shirt.normals()   # belga yopishgan
+    waist = np.exp(-((shirt.v[:, 1] - 1.12) / .07) ** 2) * (arms < .3); shirt.v[:, 0] *= 1 - .085 * waist; shirt.normals()   # belga yopishgan
     w = shirt.w.copy(); w[:, HIPS] += w[:, THL:].sum(1); w[:, THL:] = 0
     low = 1 - np.clip((shirt.v[:, 1] - .90) / .14, 0, 1); side = .5 + .5 * np.clip(shirt.v[:, 0] / .07, -1, 1); kk = .2 * low * (arms < .3)
     w *= (1 - kk)[:, None]; w[:, THL] += side * kk; w[:, THR] += (1 - side) * kk; shirt.w = w
