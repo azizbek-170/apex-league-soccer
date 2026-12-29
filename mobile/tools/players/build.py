@@ -5,7 +5,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
 import mh
 from mh import *
 
-OUT = sys.argv[1]
+OUT = sys.argv[1] if len(sys.argv) > 1 else "."
 CW, CH = 512, 384
 R = dict(head=(0, 0, 200, 372), shirt=(204, 2, 306, 126), shorts=(204, 132, 306, 74), shoe=(204, 210, 110, 110), eye=(318, 210, 60, 60), sock=(318, 274, 60, 60), skin=(382, 210, 128, 128))
 S = dict(head=(.63, .17, 1., .88), shirt=(0, 0, .96, .41), shorts=(0, .41, .8, .63), shoe=(0, 0, 1, 1), eye=(0, 0, 1, 1), sock=(0, 0, 1, 1), skin=(0, 0, 1, 1))

@@ -154,7 +154,7 @@ def pose_matrices(body):
         elif n.startswith('finger') and not n.startswith('finger1'):
             d = J(n, 'tail') - h
             palm = np.cross(J('finger2-1' + n[-2:]) - J('finger5-1' + n[-2:]), J('finger3-1' + n[-2:]) - J('wrist' + n[-2:]))
-            R = axis_rot(np.cross(d, palm * s), .3)
+            R = axis_rot(np.cross(d, palm * s), .5)
         if n[:-2] == 'upperarm01': R = R if par is None else R @ P[:3, :3]
         if n[:-2] == 'upperleg01': R = R @ P[:3, :3]
         T = np.eye(4); T[:3, :3] = R; T[:3, 3] = h - R @ h
