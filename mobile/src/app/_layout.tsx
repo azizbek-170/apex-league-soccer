@@ -31,6 +31,7 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="player/[id]" options={{ presentation: 'modal' }} />
             <Stack.Screen name="league" />
+            <Stack.Screen name="cup" />
             <Stack.Screen name="credits" />
             <Stack.Screen name="match" options={{ presentation: 'fullScreenModal', gestureEnabled: false, animation: 'fade' }} />
           </Stack>

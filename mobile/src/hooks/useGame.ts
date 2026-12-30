@@ -6,10 +6,9 @@ import { useAsync } from './useAsync';
 export const useProfile = () => useAsync(() => api.me());
 export const useSquad = () => useAsync(() => api.squad());
 export const useLegends = () => useAsync(() => api.legends(), [], false);
-export const usePlayers = (position?: string, q?: string, sort?: string) =>
-  useAsync(() => api.players({ position, q, sort }), [position, q, sort], false);
 export const useLineup = () => useAsync(() => api.lineup());
 export const useLeague = () => useAsync(() => api.league());
+export const useCup = () => useAsync(() => api.cup());
 export const useAp = () => useAsync(() => api.ap());
 export const useMarket = () => useAsync(() => api.market());
 export const usePacks = () => useAsync(() => api.packs(), [], false);
@@ -40,7 +39,33 @@ export function errorKey(e: unknown): TKey {
       return 'networkError';
     case 'config':
       return 'configError';
+    case 'name_taken':
+      return 'errNameTaken';
+    case 'invalid_name':
+      return 'errNameShort';
+    case 'need_goalkeeper':
+      return 'errGoalkeeper';
+    case 'lineup_incomplete':
+      return 'errLineup11';
+    case 'match_too_short':
+      return 'errTooFast';
+    case 'bad_code':
+      return 'errCode';
+    case 'cup_finished':
+    case 'league_finished':
+      return 'errLeagueFinished';
+    case 'season_in_progress':
+      return 'errSeasonRunning';
+    case 'already_claimed':
+      return 'claimed';
+    case 'tier_locked':
+      return 'errTierLocked';
+    case 'conflict':
+      return 'errConflict';
+    case 'player_not_found':
+    case 'owned_player_not_found':
+      return 'errPlayerGone';
     default:
-      return 'errorTitle';
+      return e instanceof ApiError && e.status >= 500 ? 'errServer' : 'errorTitle';
   }
 }

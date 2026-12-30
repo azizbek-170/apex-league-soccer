@@ -58,7 +58,7 @@ def test_stats_never_exceed_150():
 
 def test_rules_json_shared_with_mobile():
     mobile = ROOT / "mobile" / "src" / "shared" / "als_rules.json"
-    assert json.loads(mobile.read_text(encoding="utf-8")) == rules.CFG
+    assert json.loads(mobile.read_text(encoding="utf-8")) == json.loads((ROOT / "backend" / "app" / "als_rules.json").read_text(encoding="utf-8"))
 
 
 def _candidates():
@@ -181,6 +181,12 @@ def test_lineup_swap_and_formation(client):
     assert r.status_code == 200
     body = r.json()
     assert body["formation"] == "4-4-2" and body["slots"][5]["player"]["owned_id"] == bench
+    gk_out = slots[:]
+    gk_out[0], gk_out[1] = gk_out[1], gk_out[0]
+    r = client.put("/squad/lineup", headers=H, json={"formation": "4-4-2", "slots": gk_out})
+    assert r.status_code == 422 and r.json()["detail"] == "need_goalkeeper"
+    hole = [None, *slots[1:]]
+    assert client.put("/squad/lineup", headers=H, json={"formation": "4-4-2", "slots": hole}).json()["detail"] == "lineup_incomplete"
     dup = slots[:]
     dup[1] = dup[2]
     assert client.put("/squad/lineup", headers=H, json={"formation": "4-3-3", "slots": dup}).status_code == 422
@@ -282,6 +288,53 @@ def test_release_refunds_paid_price_only(client):
     assert after2 == after + bought["price"] * 25 // 100
 
 
+def test_release_starter_keeps_rest_of_lineup(client):
+    lu = client.get("/squad/lineup", headers=H).json()
+    slots = [s["player"]["owned_id"] for s in lu["slots"]]
+    slots[1:] = slots[1:][::-1]  # ataylab g'alati, qo'lda tuzilgan tarkib
+    assert client.put("/squad/lineup", headers=H, json={"formation": "4-3-3", "slots": slots}).status_code == 200
+    assert client.delete(f"/squad/{slots[5]}", headers=H).status_code == 200
+    after = [s["player"]["owned_id"] for s in client.get("/squad/lineup", headers=H).json()["slots"]]
+    assert [a for i, a in enumerate(after) if i != 5] == [s for i, s in enumerate(slots) if i != 5]
+    assert after[5] not in slots
+
+
+@pytest.mark.parametrize("name,code,detail", [
+    ("Arsenal", 409, "name_taken"), (" real  MADRID ", 409, "name_taken"), ("    ", 422, "invalid_name"),
+])
+def test_team_name_rejected(client, name, code, detail):
+    r = client.patch("/me", headers=H, json={"team_name": name})
+    assert r.status_code == code and r.json()["detail"] == detail
+    assert client.get("/me", headers=H).json()["team_name"] == "ALS United"
+
+
+def test_match_key_is_idempotent(client):
+    body = {"goals_for": 2, "goals_against": 1, "mode": "league", "match_key": "match-key-0001"}
+    first = client.post("/matches", headers=H, json=body).json()
+    assert client.post("/matches", headers=H, json=body).json() == first
+    assert client.get("/league", headers=H).json()["round"] == 1
+    assert client.get("/me", headers=H).json()["dollars"] == first["balance_dollars"]
+    from concurrent.futures import ThreadPoolExecutor
+    body["match_key"] = "match-key-0002"
+    with ThreadPoolExecutor(6) as ex:
+        out = list(ex.map(lambda _: client.post("/matches", headers=H, json=body).json(), range(6)))
+    assert all(o == out[0] for o in out) and client.get("/league", headers=H).json()["round"] == 2
+
+
+def test_opponent_never_shares_players_and_varies_formation(client):
+    _sql("UPDATE profiles SET dollars = 999999")
+    for _ in range(12):
+        client.post("/scouts/common", headers=H)
+    mine = {p["id"] for p in client.get("/squad", headers=H).json()}
+    seen = set()
+    for seed in range(40):
+        o = client.get("/matches/opponent", headers=H, params={"seed": seed}).json()
+        ids = [p["id"] for p in o["players"]]
+        assert len(set(ids)) == 11 and not mine & set(ids) and o["players"][0]["position"] == "GK"
+        seen.add(o["formation"])
+    assert len(seen) >= 2
+
+
 def test_quick_match_reward(client):
     r = client.post("/matches", headers=H, json={"goals_for": 3, "goals_against": 1}).json()
     assert r["outcome"] == "win" and r["dollars"] == 660 and r["balance_dollars"] == 3660
@@ -300,9 +353,9 @@ def test_league_full_season_champion_gets_diamonds(client):
         last = client.post("/matches", headers=H, json={"goals_for": 2, "goals_against": 0, "mode": "league"}).json()
         assert last["points"] == 3
     lg = client.get("/league", headers=H).json()
-    assert lg["finished"] and sum(r["played"] for r in lg["table"]) == 8 * 7
+    assert lg["finished"] and sum(r["played"] for r in lg["table"]) == 8 * 14
     user = next(r for r in lg["table"] if r["is_user"])
-    assert user["points"] == 21 and lg["table"][0]["is_user"]
+    assert user["points"] == 42 and lg["table"][0]["is_user"]
     assert last["champion"] and last["diamonds"] == rules.ECON["league_place_reward"]["1"]["diamonds"]
     assert client.post("/matches", headers=H, json={"goals_for": 1, "goals_against": 0, "mode": "league"}).status_code == 409
     assert client.post("/league/new-season", headers=H).json()["season"] == 2
@@ -447,12 +500,124 @@ def test_selected_league_season_rewards(client):
     seq = client.get("/market", headers=H).json()["seq"]
     total_ap = 0
     last = None
-    for _ in range(7):
+    for _ in range(14):
         last = client.post("/matches", headers=H, json={"goals_for": 3, "goals_against": 0, "mode": "league"}).json()
         assert last["points"] == 3 and last["dollars"] >= 600
         total_ap += last["ap"]
     assert last["champion"] and last["diamonds"] == rules.ECON["league_place_reward"]["1"]["diamonds"]
-    assert client.get("/market", headers=H).json()["seq"] == seq + 7
+    assert client.get("/market", headers=H).json()["seq"] == seq + 14
     assert client.get("/ap", headers=H).json()["ap"] == total_ap
     lg = client.get("/league", headers=H).json()
-    assert lg["league_id"] == "super_lig" and lg["table"][0]["is_user"] and lg["table"][0]["points"] == 21
+    assert lg["league_id"] == "super_lig" and lg["table"][0]["is_user"] and lg["table"][0]["points"] == 42
+
+
+@pytest.fixture(autouse=True)
+def _fast_matches(monkeypatch):
+    monkeypatch.setitem(rules.ECON, "min_match_seconds", 0)
+
+
+def test_league_fixtures_show_results_and_both_legs(client):
+    lg = client.get("/league", headers=H).json()
+    assert lg["rounds"] == 14 and len(lg["fixtures"]) == 56 and all(f["hg"] is None for f in lg["fixtures"])
+    me = next(r["team"] for r in lg["table"] if r["is_user"])
+    mine = [f for f in lg["fixtures"] if me in (f["home"], f["away"])]
+    assert sum(f["home"] == me for f in mine) == 7
+    pairs = [(f["home"], f["away"]) for f in lg["fixtures"]]
+    assert len(set(pairs)) == 56  # har juftlik uyda va mehmonda bir martadan
+    for _ in range(2):  # 2-turda mehmonmiz: hisob to'g'ri tomonga yozilsin
+        client.post("/matches", headers=H, json={"goals_for": 3, "goals_against": 1, "mode": "league"})
+    client.patch("/me", headers=H, json={"team_name": "Yangi Nom"})
+    lg = client.get("/league", headers=H).json()
+    r2 = next(f for f in lg["fixtures"] if f["round"] == 1 and "Yangi Nom" in (f["home"], f["away"]))
+    assert (r2["hg"], r2["ag"]) == ((3, 1) if r2["home"] == "Yangi Nom" else (1, 3))
+    assert next(r for r in lg["table"] if r["is_user"])["gf"] == 6
+
+
+def test_cup_win_all_rounds(client):
+    cup = client.get("/cup", headers=H).json()
+    assert cup["rounds"] == 4 and len(cup["fixtures"]) == 8 and cup["next_opponent"]
+    for i in range(4):
+        opp = client.get("/matches/opponent", headers=H, params={"mode": "cup"}).json()
+        assert len(opp["players"]) == 11
+        assert opp["name"] == client.get("/cup", headers=H).json()["next_opponent"]
+        r = client.post("/matches", headers=H, json={"goals_for": 2, "goals_against": 0, "mode": "cup"}).json()
+        assert r["advanced"] and r["champion"] == (i == 3)
+    assert r["diamonds"] == rules.ECON["cup_champion_reward"]["diamonds"]
+    cup = client.get("/cup", headers=H).json()
+    assert cup["finished"] and cup["champion"] and [sum(f["round"] == i for f in cup["fixtures"]) for i in range(4)] == [8, 4, 2, 1]
+    assert client.post("/matches", headers=H, json={"goals_for": 1, "goals_against": 0, "mode": "cup"}).status_code == 409
+    assert client.post("/cup/new", headers=H).json()["season"] == 2
+
+
+def test_cup_loss_and_draw(client):
+    r = client.post("/matches", headers=H, json={"goals_for": 1, "goals_against": 1, "mode": "cup"}).json()
+    assert r["pens"] and r["pens"][0] != r["pens"][1] and r["advanced"] == (r["pens"][0] > r["pens"][1])
+    if r["advanced"]:
+        r = client.post("/matches", headers=H, json={"goals_for": 0, "goals_against": 1, "mode": "cup"}).json()
+    assert not r["advanced"] and not r["champion"]
+    cup = client.get("/cup", headers=H).json()
+    assert cup["finished"] and not cup["champion"] and cup["winner"]
+
+
+def test_cup_played_shootout_counts(client):
+    r = client.post("/matches", headers=H, json={"goals_for": 1, "goals_against": 1, "mode": "cup", "pens": [5, 4]}).json()
+    assert r["pens"] == [5, 4] and r["advanced"]
+    # mumkin bo'lmagan hisob qabul qilinmaydi: server o'zi hisoblaydi
+    r = client.post("/matches", headers=H, json={"goals_for": 0, "goals_against": 0, "mode": "cup", "pens": [9, 2]}).json()
+    assert r["pens"] != [9, 2] and r["pens"][0] != r["pens"][1]
+
+
+def test_played_shootout_loss(client):
+    r = client.post("/matches", headers=H, json={"goals_for": 2, "goals_against": 2, "mode": "cup", "pens": [2, 4]}).json()
+    assert r["pens"] == [2, 4] and not r["advanced"]
+
+
+def test_pens_are_valid():
+    import random
+
+    from app import main
+
+    for i in range(500):
+        a, b = main.sim_pens(random.Random(i))
+        assert a != b and (max(a, b) <= 5 or abs(a - b) == 1)
+
+
+def test_search_and_direct_buy(client):
+    ps = client.get("/transfers", headers=H, params={"sort": "cheap"}).json()
+    p = next(x for x in ps if not x["owned"])
+    assert p["direct_price"] > p["price"]
+    found = client.get("/transfers", headers=H, params={"q": p["name"].upper()}).json()
+    assert p["id"] in {x["id"] for x in found}
+    before = client.get("/me", headers=H).json()["dollars"]
+    assert client.post(f"/transfers/{p['id']}", headers=H).status_code == 200
+    assert client.get("/me", headers=H).json()["dollars"] == before - p["direct_price"]
+    assert client.post(f"/transfers/{p['id']}", headers=H).status_code == 409
+    assert client.get("/me", headers=H).json()["dollars"] == before - p["direct_price"]
+
+
+def test_backup_code_moves_profile_once(client):
+    client.patch("/me", headers=H, json={"team_name": "Kochma"})
+    mine = client.get("/me", headers=H).json()["id"]
+    code = client.post("/me/backup-code", headers=H).json()["code"]
+    new = {"X-Device-Id": "new-phone-12345"}
+    assert client.post("/me/restore", headers=new, json={"code": "AAAA-BBBB-CCCC"}).status_code == 404
+    got = client.post("/me/restore", headers=new, json={"code": code.lower().replace("-", " ")}).json()
+    assert got["id"] == mine and got["team_name"] == "Kochma"
+    assert client.get("/me", headers=new).json()["id"] == mine
+    assert client.get("/me", headers=H).json()["id"] != mine  # eski telefonda yangi profil
+    assert client.post("/me/restore", headers=H, json={"code": code}).status_code == 404
+
+
+def test_too_fast_win_rejected(client, monkeypatch):
+    from app import main
+
+    monkeypatch.setitem(rules.ECON, "min_match_seconds", 90)
+    win = {"goals_for": 2, "goals_against": 0, "mode": "quick"}
+    client.get("/matches/opponent", headers=H)
+    assert client.post("/matches", headers=H, json=win).json()["detail"] == "match_too_short"
+    assert client.post("/matches", headers=H, json={**win, "goals_for": 16}).status_code == 422
+    real = main.time.time
+    monkeypatch.setattr(main.time, "time", lambda: real() + 100)
+    assert client.post("/matches", headers=H, json=win).status_code == 200
+    assert client.post("/matches", headers=H, json=win).status_code == 409  # yangi o'yinsiz ikkinchi natija
+    assert client.post("/matches", headers=H, json={"goals_for": 0, "goals_against": 3}).status_code == 200

@@ -6,7 +6,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, Vi
 import { api } from '@/api/client';
 import type { OwnedPlayer } from '@/api/types';
 import { PlayerPhoto } from '@/components/PlayerPhoto';
-import { SpriteFrame } from '@/components/PlayerSpriteAnimator';
+import { Silhouette } from '@/components/Silhouette';
 import { Button, CurrencyBar, ErrorView, Loading, Screen, styles as ui } from '@/components/ui';
 import { errorKey, useLineup, useProfile } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -25,7 +25,7 @@ function Token({ p, pos, selected, w }: { p: OwnedPlayer | null; pos: string; se
       </View>
     );
   const theme = CARD_THEME[p.card];
-  const kit = p.card === 'black' || p.is_legend ? 'legend' : 'home';
+  const gold = p.card === 'black' || p.is_legend;
   const wrongPos = p.position !== pos;
   return (
     <LinearGradient colors={theme.colors} style={[s.token, { width: w, borderColor: theme.border }, selected && s.sel]}>
@@ -41,10 +41,10 @@ function Token({ p, pos, selected, w }: { p: OwnedPlayer | null; pos: string; se
           url={p.photo_url}
           size={w * 0.55}
           name={p.name}
-          fallback={<SpriteFrame sheet="moves" kit={kit} anim="idle" frame={0} size={w * 0.55} />}
+          fallback={<Silhouette size={w * 0.55} gold={gold} />}
         />
       </View>
-      <Text numberOfLines={1} style={[s.tokenName, { color: theme.text }]}>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[s.tokenName, { color: theme.text }]}>
         {p.name.split(' ').slice(-1)[0]}
       </Text>
     </LinearGradient>
@@ -120,6 +120,9 @@ export default function ManageTeam() {
   };
 
   const save = async () => {
+    const gk = shape.findIndex((sl) => sl.pos === 'GK');
+    const keeper = byId.get(cur.slots[gk] ?? -1);
+    if (keeper?.position !== 'GK' && all.some((p) => p.position === 'GK')) return Alert.alert(t('manageTeam'), t('errGoalkeeper'));
     setSaving(true);
     try {
       lineup.setData(await api.saveLineup(cur.formation, cur.slots));
@@ -144,7 +147,7 @@ export default function ManageTeam() {
           <Text style={[ui.h1, { fontSize: 20 }]} numberOfLines={1}>
             {t('manageTeam')}
           </Text>
-          <Text style={ui.dim}>
+          <Text style={[ui.dim, { textAlign: 'left' }]}>
             {t('teamRating')}: <Text style={{ color: C.gold, fontWeight: '900' }}>{teamRating}</Text>
           </Text>
         </View>
@@ -199,13 +202,13 @@ export default function ManageTeam() {
             <Text style={s.selName} numberOfLines={1}>
               {selected.name} · {selected.position} · {selected.rating}
             </Text>
-            <Button title="ⓘ" variant="ghost" onPress={() => openPlayer(selected)} style={{ paddingVertical: 6 }} />
+            <Button icon="info" title="" variant="ghost" onPress={() => openPlayer(selected)} style={{ paddingVertical: 6 }} />
           </View>
         ) : null}
 
         <View style={s.actions}>
           <Button title={t('autoPick')} variant="ghost" style={{ flex: 1 }} onPress={() => update({ ...cur, slots: autoLineup(cur.formation, all) })} />
-          <Button title={t('saveLineup')} style={{ flex: 1 }} disabled={!draft} loading={saving} onPress={save} />
+          <Button title={t('save')} style={{ flex: 1 }} disabled={!draft} loading={saving} onPress={save} />
         </View>
         {draft ? <Text style={[ui.dim, { color: C.gold, fontSize: 12 }]}>● {t('unsaved')}</Text> : null}
 
@@ -226,6 +229,7 @@ export default function ManageTeam() {
 }
 
 const s = StyleSheet.create({
+  // kartalar ichida yozuv uchun joy
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, gap: 8 },
   body: { flex: 1, flexDirection: 'row', gap: 8, paddingLeft: 10 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 10, paddingBottom: 6 },
@@ -242,7 +246,7 @@ const s = StyleSheet.create({
   tokenTop: { flexDirection: 'row', justifyContent: 'space-between', alignSelf: 'stretch', paddingHorizontal: 3 },
   tokenRating: { fontWeight: '900', fontSize: 12 },
   tokenPos: { color: '#fff', fontWeight: '800', fontSize: 9 },
-  tokenName: { fontWeight: '800', fontSize: 9, paddingHorizontal: 2 },
+  tokenName: { fontWeight: '800', fontSize: 10, paddingHorizontal: 1, alignSelf: 'stretch', textAlign: 'center' },
   sel: { borderColor: '#FFE14D', borderWidth: 3, transform: [{ scale: 1.08 }] },
   selBox: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 10, marginTop: 8, backgroundColor: C.panel, borderRadius: 12, padding: 8 },
   selName: { color: C.text, fontWeight: '800', flex: 1 },

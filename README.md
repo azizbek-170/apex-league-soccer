@@ -12,13 +12,14 @@ ALS/
 │   ├── data/real/          haqiqiy ismlar + taxminiy reytinglar (faqat lokal demo)
 │   ├── data/fictional/     to'qima futbolchilar va afsonalar
 │   ├── tools/              build_real_players.py, generate_fictional_players.py
-│   └── tests/test_als.py   50 ta test
+│   └── tests/test_als.py   76 ta test
 ├── mobile/    Expo SDK 58 + React Native 0.88 + TypeScript + Expo Router
 │   ├── src/app/            (tabs)/index (Hub), squad (Tarkib), market (LIVE TRANSFERS), rewards (Season), settings;
 │   │                       league, match, player/[id]
 │   ├── src/shared/rules.ts backend bilan bir xil formulalar (+4, karta, stat, autoLineup)
 │   ├── src/components/     PlayerCard, PlayerSpriteAnimator, ui
-│   ├── src/game/           engine.ts (11x11), Pitch (sprite'lar), ControlPad, Celebration (6 xil)
+│   ├── src/game/           core (fizika), actions (zarba/pas/olish), ai (futbolchilar aqli), engine (o'yin oqimi), Stadium, ControlPad, Celebration (6 xil)
+│   ├── src/game3d/         3D o'yin (three.js, WebView ichida): world (sahna, kamera), body (futbolchi), pose (harakat), stadium, Match3D (ekran va tugmalar)
 │   ├── src/i18n/           9 til: uz, en, ru, de, pt, fr, es, zh, ja
 │   ├── assets/sprites/     sprite sheet'lar (home/away/legend) + manifest.json
 │   └── scripts/            sim-test.ts, rules-test.ts, node-hooks.mjs
@@ -39,14 +40,18 @@ ALS/
 | Narxlar | oddiy futbolchi `(base-55)^2*8`; afsona hech qachon shu reytingdagi oddiydan arzon emas (mashhur ≥ 15000, o'rtacha ≥ 8000) |
 | Valyuta | **dollar ($)** (boshida $3,000) va **olmos** (20) |
 | O'yin mukofoti | g'alaba $600 / durang $300 / mag'lubiyat $120 + gol uchun $20 (5 tagacha); AP 100/60/30; tezkor o'yin to'liq mukofoti kuniga 10 ta |
-| Liga | 8 jamoa, 7 tur; g'alaba **+3 ochko**; chempion $5,000 + **50 olmos**, 2‑o'rin $3,000, 3‑o'rin $2,000 |
+| Liga | 8 jamoa, 14 tur (uyda va mehmonda), o'yinlar jadvali; g'alaba **+3 ochko**; chempion $5,000 + **50 olmos**, 2‑o'rin $3,000, 3‑o'rin $2,000 |
+| Kubok | 16 jamoa, 4 bosqich, bitta mag'lubiyat bilan chiqib ketiladi; durangda penaltilar seriyasini foydalanuvchi o'zi o'ynaydi (o'zi tepadi va darvozabonni sakratadi); g'olibga $4,000 + **40 olmos** |
+| Qidiruv | istalgan futbolchi (afsonalardan tashqari), narxi bozordagidan 30% qimmat |
+| Ko'chirish kodi | Sozlamalarda bir martalik kod olinadi; boshqa telefonda kiritilsa klub o'sha yerga o'tadi |
+| Natija tekshiruvi | hisob 0–15; g'alaba yoki durang o'yin boshlanganidan 90 soniya o'tmasdan qabul qilinmaydi |
 | LIVE TRANSFERS | har o'yindan keyin **5 futbolchi**: 1 hujumchi, 2 markaziy, 1 himoyachi, 1 GK; reytinglar past/o'rta/yuqori aralash |
 | Scouts ($) | Oddiy $1,500 (60–74), Noyob $5,000 (72–82), Afsonaviy $15,000 (80–90); pozitsiya guruhini tanlash mumkin |
 | Agents (olmos) | Oddiy 10 (66–76), Noyob 30 (76–84), Afsonaviy 80 (84–90); karta ochilish animatsiyasi |
 | AP yo'li | 20 bosqich × 200 AP; $, olmos; 10 va 15‑bosqich o'rtacha legenda, 20‑bosqich mashhur legenda (bor bo'lsa 40 olmos); har 55 kunda noldan |
-| Boshqaruv | o'yin **landscape**: chapda joystick; **A** zarba (to'psiz: olish), **B** past pas (to'psiz, ushlab tursa: pressing), **C** oshirma pas (to'psiz: o'yinchi almashtirish) |
+| Boshqaruv | o'yin **landscape**: chapda joystick; **A** ushlab turib kuch yig'iladi, qo'yib yuborilsa zarba (to'psiz: sirpanib olish), **B** qisqa bosilsa oyoqqa pas, ushlansa bo'sh joyga pas (to'psiz, ushlab tursa: pressing), **C** oshirma pas (to'psiz: o'yinchi almashtirish). To'p kelguncha bosilsa, birinchi tegishdayoq bajariladi |
 | Chempionat | Liga ekranida "Chempionatni tanlash": Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Süper Lig (har birida 7 haqiqiy klub, raqiblar o'z klubi futbolchilari bilan). Almashtirilganda jadval 1-turdan boshlanadi; +3 ochko, $, chempionga olmos, AP va 5 kishilik bozor hamma ligada bir xil. API: `GET /leagues`, `POST /league/select` |
-| Rasm | bazadagi 287 futbolchining (257 faol + 30 legenda) hammasi haqiqiy va rasmi bor; rasmlar Wikimedia Commons'dan erkin litsenziyalar (CC BY, CC BY-SA, CC0, public domain) bilan olingan: `tools/fetch_wiki_photos.py` (Pillow kerak), mualliflar `data/photos/ATTRIBUTION.csv` va ilovadagi Sozlamalar → Rasm mualliflari. Qo'shimcha: `backend/data/photos/` ga `<ism-slug>.jpg` (masalan `erling-haaland.jpg`, `kylian-mbappe.png`) yoki `<id>.png` qo'ying; CSV `photo` ustuni ham ishlaydi. Ro'yxat: `.venv\Scripts\python tools\photo_report.py` → `data/photos/rasmlar_royxati.csv`. Yangi rasmdan keyin `POST /photos-status/rescan` (yoki serverni qayta ishga tushirish). Rasm yo'q yoki buzuq bo'lsa sprite ko'rinadi. Faqat litsenziyali rasmlar |
+| Rasm | bazadagi 287 futbolchining (257 faol + 30 legenda) hammasi haqiqiy va rasmi bor; rasmlar Wikimedia Commons'dan erkin litsenziyalar (CC BY, CC BY-SA, CC0, public domain) bilan olingan: `tools/fetch_wiki_photos.py` (Pillow kerak), mualliflar `data/photos/ATTRIBUTION.csv` va ilovadagi Sozlamalar → Rasm mualliflari. Qo'shimcha: `backend/data/photos/` ga `<ism-slug>.jpg` (masalan `erling-haaland.jpg`, `kylian-mbappe.png`) yoki `<id>.png` qo'ying; CSV `photo` ustuni ham ishlaydi. Ro'yxat: `.venv\Scripts\python tools\photo_report.py` → `data/photos/rasmlar_royxati.csv`. Yangi rasmdan keyin `POST /photos-status/rescan` (yoki serverni qayta ishga tushirish). Rasm yo'q yoki buzuq bo'lsa futbolchi soyasi ko'rinadi. Faqat litsenziyali rasmlar |
 
 Rotatsiya 2026‑01‑01 (UTC) dan hisoblanadi: `GET /legends/current?at=2027-02-01T00:00:00Z`.
 
@@ -70,7 +75,7 @@ cd C:\Users\ZETTpro\Desktop\ALS
 external\sprite-gen\.venv\Scripts\python tools\sprites\make_sprites.py
 ```
 
-Harakatlar: idle, walk, sprint, dribble, shoot, tackle. Nishonlash: knee_slide, jump, arms_wide, team, corner_flag, backflip. AI sprite'lar kerak bo'lsa, kalitni o'zingiz muhit o'zgaruvchisi qilib kiritasiz (mobile kodiga yozilmaydi).
+Menyu uchun harakatlar (`player_moves`): idle, walk, sprint, dribble, shoot, tackle. O'yin ichida (`player_match`, 128x128): idle, walk, sprint, shoot, tackle, dive, header, throw, cheer. Nishonlash: knee_slide, jump, arms_wide, team, corner_flag, backflip. AI sprite'lar kerak bo'lsa, kalitni o'zingiz muhit o'zgaruvchisi qilib kiritasiz (mobile kodiga yozilmaydi).
 
 ### Claude Code Game Studios
 
@@ -105,7 +110,7 @@ npx expo start --port 8081 --lan
 - Brauzerda tezkor ko'rish: http://localhost:8081
 - To'xtatish: `Ctrl+C`. `.env` o'zgarsa Metro'ni `--clear` bilan qayta ishga tushiring.
 - Tekshiruvlar: `npx tsc --noEmit`, `npx expo lint`, `npx expo-doctor`, `npx expo export --platform android`
-- Dvigatel va qoidalar: `node --import ./scripts/node-hooks.mjs scripts/sim-test.ts 10` va `node --import ./scripts/node-hooks.mjs scripts/rules-test.ts`
+- Dvigatel va qoidalar: `node --import ./scripts/node-hooks.mjs scripts/sim-test.ts 10` (ikkinchi argument `mech`, `even`, `strong`, `bot` yoki `hard` bo'lsa faqat shu qism ishlaydi) va `node --import ./scripts/node-hooks.mjs scripts/rules-test.ts`
 
 ### 3. Windows Firewall
 
@@ -155,6 +160,9 @@ npx eas-cli@latest build -p android --profile preview
 | GET | `/matches/lineup`, `/matches/opponent?mode=quick\|league` | o'yin tarkiblari |
 | POST | `/matches` | natija va mukofot (`mode`) |
 | GET/POST | `/league`, `/league/new-season` | liga jadvali |
+| GET/POST | `/cup`, `/cup/new` | kubok setkasi |
+| GET/POST | `/transfers`, `/transfers/{id}` | qidirish va to'g'ridan-to'g'ri sotib olish |
+| POST | `/me/backup-code`, `/me/restore` | klubni ko'chirish kodi |
 | GET/POST | `/ap`, `/ap/claim/{tier}` | Apex Point yo'li |
 
 Profil qurilmadagi tasodifiy ID bilan ajratiladi (parol yoki maxfiy kalit mobile kodida yo'q).

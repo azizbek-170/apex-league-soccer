@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '@/api/client';
+import { Icon } from '@/components/Icon';
 import { PlayerCard } from '@/components/PlayerCard';
 import { Button, CurrencyBar, ErrorView, Loading, Screen, styles as ui, usd } from '@/components/ui';
 import { errorKey, useAp, useProfile } from '@/hooks/useGame';
@@ -103,11 +104,11 @@ export default function ApPathScreen() {
                   />
                 ) : null}
                 {item.claimed ? (
-                  <Text style={s.claimed}>✓</Text>
+                  <Icon name="check" color={C.accent} />
                 ) : item.unlocked ? (
                   <Button title={t('claim')} variant="gold" loading={busy === item.tier} onPress={() => claim(item.tier)} style={s.btn} />
                 ) : (
-                  <Text style={ui.dim}>🔒</Text>
+                  <Icon name="lock" size={18} color={C.textDim} />
                 )}
               </View>
             )}
@@ -138,6 +139,5 @@ const s = StyleSheet.create({
   badge: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.panelHi, alignItems: 'center', justifyContent: 'center' },
   badgeText: { color: C.text, fontWeight: '900' },
   tierTitle: { color: C.text, fontWeight: '800' },
-  claimed: { color: C.accent, fontWeight: '900', fontSize: 18 },
   btn: { paddingVertical: 8, minWidth: 72 },
 });

@@ -10,6 +10,12 @@ const SHEETS = {
     away: require('@/assets/sprites/player_moves_away.png'),
     legend: require('@/assets/sprites/player_moves_legend.png'),
   },
+  // o'yin ichida: yuqori aniqlik, to'psiz
+  match: {
+    home: require('@/assets/sprites/player_match_home.png'),
+    away: require('@/assets/sprites/player_match_away.png'),
+    legend: require('@/assets/sprites/player_match_legend.png'),
+  },
   celebrations: {
     home: require('@/assets/sprites/celebrations_home.png'),
     away: require('@/assets/sprites/celebrations_away.png'),

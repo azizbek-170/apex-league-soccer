@@ -1,16 +1,17 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { Href, router } from 'expo-router';
-import { ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '@/api/client';
 import type { Player } from '@/api/types';
+import { Icon, type IconName } from '@/components/Icon';
 import { PlayerCard } from '@/components/PlayerCard';
-import { PlayerSpriteAnimator } from '@/components/PlayerSpriteAnimator';
 import { Button, CurrencyBar, ErrorView, Loading, Screen, styles as ui, usd } from '@/components/ui';
-import { errorKey, useLeague, useLegends, useLineup, useProfile, useSquad } from '@/hooks/useGame';
+import { errorKey, useCup, useLeague, useLegends, useLineup, useProfile, useSquad } from '@/hooks/useGame';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { TKey } from '@/i18n/translations';
+import { ask } from '@/lib/ask';
 import { C } from '@/theme/colors';
 
 function useCountdown(endsAt?: string) {
@@ -27,29 +28,15 @@ function useCountdown(endsAt?: string) {
 const GROUP_KEY = (pos: string): TKey =>
   ['CF', 'LW', 'RW'].includes(pos) ? 'attacker' : ['CM', 'CAM', 'CDM'].includes(pos) ? 'midfielder' : 'defender';
 
-function Tile({
-  title,
-  subtitle,
-  colors,
-  onPress,
-  big,
-  children,
-}: {
-  title: string;
-  subtitle?: string;
-  colors: [string, string];
-  onPress: () => void;
-  big?: boolean;
-  children?: ReactNode;
-}) {
+function Tile({ title, subtitle, colors, onPress, icon }: { title: string; subtitle?: string; colors: [string, string]; onPress: () => void; icon: IconName }) {
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [{ flex: 1, opacity: pressed ? 0.85 : 1 }]}>
-      <LinearGradient colors={colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[s.tile, big && { minHeight: 104 }]}>
-        <View style={{ flex: 1, alignSelf: 'stretch' }}>
-          <Text style={s.tileTitle}>{title}</Text>
-          {subtitle ? <Text style={s.tileSub}>{subtitle}</Text> : null}
+      <LinearGradient colors={colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.tile}>
+        <View style={s.tileArt} pointerEvents="none">
+          <Icon name={icon} size={76} color="#ffffff30" />
         </View>
-        <View style={s.tileArt} pointerEvents="none">{children}</View>
+        <Text style={s.tileTitle} numberOfLines={2}>{title}</Text>
+        {subtitle ? <Text style={s.tileSub} numberOfLines={2}>{subtitle}</Text> : null}
       </LinearGradient>
     </Pressable>
   );
@@ -62,6 +49,7 @@ export default function Hub() {
   const legends = useLegends();
   const lineup = useLineup();
   const league = useLeague();
+  const cup = useCup();
   const cd = useCountdown(legends.data?.ends_at);
   const [busy, setBusy] = useState<number | null>(null);
 
@@ -85,23 +73,17 @@ export default function Hub() {
   const go = (href: Href) => router.push(href);
 
   const signLegend = (p: Player) => {
-    Alert.alert(p.name, `${t('price')}: ${usd(p.price)}`, [
-      { text: '✕', style: 'cancel' },
-      {
-        text: t('sign'),
-        onPress: async () => {
-          setBusy(p.id);
-          try {
-            await api.sign(p.id);
-            await Promise.all([profile.reload(), squad.reload(), lineup.reload()]);
-          } catch (e) {
-            Alert.alert(t('errorTitle'), t(errorKey(e)));
-          } finally {
-            setBusy(null);
-          }
-        },
-      },
-    ]);
+    ask(p.name, `${t('price')}: ${usd(p.price)}`, t('sign'), t('cancel'), async () => {
+      setBusy(p.id);
+      try {
+        await api.sign(p.id);
+        await Promise.all([profile.reload(), squad.reload(), lineup.reload()]);
+      } catch (e) {
+        Alert.alert(t('errorTitle'), t(errorKey(e)));
+      } finally {
+        setBusy(null);
+      }
+    });
   };
 
   const leagueSub = lg
@@ -111,6 +93,9 @@ export default function Hub() {
           team: lg.next_opponent ?? '—',
         })}`
     : undefined;
+
+  const cp = cup.data;
+  const cupSub = cp ? (cp.finished ? t(cp.champion ? 'cupWon' : 'cupOut') : `${t((['r16', 'r8', 'r4', 'final'] as const)[cp.round])}\n${t('nextMatch', { team: cp.next_opponent ?? '—' })}`) : undefined;
 
   return (
     <Screen>
@@ -158,33 +143,17 @@ export default function Hub() {
         </View>
 
         <View style={s.rightCol}>
-        <Tile big title={t('careerLeague')} subtitle={leagueSub} colors={['#1a2a6c', '#0f7a5a']} onPress={() => go('/league')}>
-          <PlayerSpriteAnimator anim="sprint" size={84} />
-        </Tile>
         <View style={s.row}>
-          <Tile
-            title={t('quickMatch')}
-            colors={['#6b1d2a', '#c2410c']}
-            onPress={() => go({ pathname: '/match', params: { mode: 'quick' } })}>
-            <PlayerSpriteAnimator anim="shoot" size={60} />
-          </Tile>
-          <Tile title={t('liveTransfers')} colors={['#3b1d6b', '#7c3aed']} onPress={() => go('/market')}>
-            <PlayerSpriteAnimator kit="away" anim="dribble" size={60} />
-          </Tile>
+          <Tile icon="league" title={t('careerLeague')} subtitle={leagueSub} colors={['#1a2a6c', '#0f7a5a']} onPress={() => go('/league')} />
+          <Tile icon="cup" title={t('cup')} subtitle={cupSub} colors={['#5c4a0f', '#b8860b']} onPress={() => go('/cup')} />
         </View>
         <View style={s.row}>
-          <Tile
-            title={t('manageTeam')}
-            subtitle={`${t('formation')}: ${lineup.data?.formation ?? '—'}`}
-            colors={['#0f3d5c', '#1e9bd8']}
-            onPress={() => go('/squad')}
-          />
-          <Tile
-            title={t('seasonPath')}
-            subtitle={`${profile.data?.ap ?? 0} AP · ${t('tier', { n: profile.data?.ap_tier ?? 0 })}`}
-            colors={['#5c4a0f', '#d4a017']}
-            onPress={() => go('/rewards')}
-          />
+          <Tile icon="ball" title={t('quickMatch')} colors={['#6b1d2a', '#c2410c']} onPress={() => go({ pathname: '/match', params: { mode: 'quick' } })} />
+          <Tile icon="cone" title={t('training')} subtitle={t('trainingHint')} colors={['#134e4a', '#0d9488']} onPress={() => go({ pathname: '/match', params: { mode: 'training' } })} />
+        </View>
+        <View style={s.row}>
+          <Tile icon="swap" title={t('tabMarket')} colors={['#3b1d6b', '#7c3aed']} onPress={() => go('/market')} />
+          <Tile icon="team" title={t('manageTeam')} subtitle={`${t('formation')}: ${lineup.data?.formation ?? '—'}`} colors={['#0f3d5c', '#1e9bd8']} onPress={() => go('/squad')} />
         </View>
         </View>
         </View>
@@ -202,7 +171,7 @@ const s = StyleSheet.create({
   legendBox: { backgroundColor: C.panel, borderRadius: 16, padding: 10, borderWidth: 1, borderColor: C.gold + '66' },
   legendTitle: { color: C.gold, fontWeight: '900', fontSize: 15 },
   legendTimer: { color: C.textDim, fontSize: 11, marginTop: 2, marginBottom: 8 },
-  legendRow: { flexDirection: 'row', justifyContent: 'space-around' },
+  legendRow: { flexDirection: 'row', justifyContent: 'space-around', flexWrap: 'wrap', gap: 8 },
   legendItem: { alignItems: 'center', gap: 4 },
   legendGroup: { color: C.textDim, fontSize: 10, fontWeight: '700' },
   priceBtn: { paddingVertical: 5, paddingHorizontal: 8, borderRadius: 10, minWidth: 74 },
@@ -210,8 +179,8 @@ const s = StyleSheet.create({
   currencyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   team: { color: C.text, fontWeight: '800', flex: 1 },
   row: { flexDirection: 'row', gap: 10 },
-  tile: { borderRadius: 16, padding: 12, minHeight: 84, flexDirection: 'row', alignItems: 'flex-end', overflow: 'hidden' },
-  tileTitle: { color: '#fff', fontWeight: '900', fontSize: 17, zIndex: 1 },
-  tileArt: { position: 'absolute', right: 6, bottom: 4 },
+  tile: { borderRadius: 16, padding: 12, minHeight: 84, justifyContent: 'center', overflow: 'hidden', flex: 1 },
+  tileTitle: { color: '#fff', fontWeight: '900', fontSize: 16, paddingRight: 20 },
+  tileArt: { position: 'absolute', right: -8, bottom: -10 },
   tileSub: { color: '#ffffffcc', fontSize: 12, marginTop: 4 },
 });

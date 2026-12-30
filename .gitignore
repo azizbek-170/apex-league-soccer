@@ -33,8 +33,9 @@ web-build/
 # Uchinchi tomon repolari (o'z litsenziyasi bilan, alohida yuklab olinadi)
 external/
 
-# Mahalliy fayllar
-main.py
+# Mahalliy fayllar (faqat ildizdagi; backend/app/main.py repoga kiradi)
+/main.py
+/ALS_npm.log
 expo-go-qr.png
 
 # mobile/ papkasining eski (Expo shablon) git tarixi zaxirasi

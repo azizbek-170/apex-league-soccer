@@ -1,9 +1,13 @@
-// Yagona API klient. Manzil faqat EXPO_PUBLIC_API_URL dan olinadi:
-// release APK'da Metro hostiga yoki localhost'ga suyanmaymiz.
+// Yagona API klient. Release APK'da manzil faqat EXPO_PUBLIC_API_URL dan olinadi.
+// Expo Go'da (dev) backend Metro bilan bitta kompyuterda ishlaydi, shuning uchun
+// kompyuter IP'si o'zgarsa ham ulanish uzilmasligi uchun Metro IP'si ishlatiladi.
+import Constants from 'expo-constants';
+
 import { getDeviceId } from '@/lib/device';
 
 import type {
   ApPath,
+  Cup,
   League,
   LeagueOption,
   LegendRotation,
@@ -19,9 +23,21 @@ import type {
   Player,
   Profile,
   ScoutGroup,
+  TransferPlayer,
 } from './types';
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+const LAN_API = /^http:\/\/\d+(?:\.\d+){3}:(\d+)$/;
+
+function resolveApiUrl(): string {
+  const fromEnv = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+  if (!__DEV__) return fromEnv;
+  // Faqat uy tarmog'idagi (http://IP:port) manzil almashtiriladi; domen o'zgarmaydi.
+  const port = fromEnv ? LAN_API.exec(fromEnv)?.[1] : '8010';
+  const host = Constants.expoConfig?.hostUri?.split(':')[0] ?? globalThis.location?.hostname; // web'da hostUri yo'q
+  return port && host && /^\d+(\.\d+){3}$/.test(host) ? `http://${host}:${port}` : fromEnv;
+}
+
+export const API_URL = resolveApiUrl();
 
 /** Rasm manzili: nisbiy yo'l bo'lsa API serverdan olinadi. */
 export function photoSource(url: string | null | undefined): string | null {
@@ -78,14 +94,6 @@ export const api = {
   me: () => request<Profile>('/me'),
   renameTeam: (team_name: string) =>
     request<Profile>('/me', { method: 'PATCH', body: JSON.stringify({ team_name }) }),
-  players: (params: { position?: string; q?: string; sort?: string; limit?: number } = {}) => {
-    const qs = new URLSearchParams();
-    if (params.position) qs.set('position', params.position);
-    if (params.q) qs.set('q', params.q);
-    if (params.sort) qs.set('sort', params.sort);
-    qs.set('limit', String(params.limit ?? 150));
-    return request<Player[]>(`/players?${qs.toString()}`);
-  },
   player: (id: number, level = 0) => request<Player>(`/players/${id}?level=${level}`),
   legends: () => request<LegendRotation>('/legends/current'),
   squad: () => request<OwnedPlayer[]>('/squad'),
@@ -97,9 +105,17 @@ export const api = {
     post<OwnedPlayer>(`/squad/${owned_id}/upgrade?currency=${currency}`),
   release: (owned_id: number) => request<Profile>(`/squad/${owned_id}`, { method: 'DELETE' }),
   matchLineup: () => request<OwnedPlayer[]>('/matches/lineup'),
-  opponent: (mode: MatchMode) => request<Opponent>(`/matches/opponent?mode=${mode}&seed=${Date.now() % 100000}`),
-  submitMatch: (goals_for: number, goals_against: number, mode: MatchMode) =>
-    post<MatchReward>('/matches', { goals_for, goals_against, mode }),
+  opponent: (mode: MatchMode) => request<Opponent>(`/matches/opponent?mode=${mode === 'training' ? 'quick' : mode}&seed=${Date.now() % 100000}`),
+  /** match_key: bitta o'yin uchun bitta kalit, qayta yuborilsa ham natija bir marta yoziladi. */
+  submitMatch: (goals_for: number, goals_against: number, mode: MatchMode, match_key: string, pens?: [number, number]) =>
+    post<MatchReward>('/matches', { goals_for, goals_against, mode, match_key, pens }),
+  cup: () => request<Cup>('/cup'),
+  newCup: () => post<Cup>('/cup/new'),
+  transfers: (q: string, group?: ScoutGroup) =>
+    request<TransferPlayer[]>(`/transfers?q=${encodeURIComponent(q)}${group ? `&group=${group}` : ''}`),
+  buyDirect: (player_id: number) => post<OwnedPlayer>(`/transfers/${player_id}`),
+  backupCode: () => post<{ code: string }>('/me/backup-code'),
+  restore: (code: string) => post<Profile>('/me/restore', { code }),
   league: () => request<League>('/league'),
   newSeason: () => post<League>('/league/new-season'),
   leagues: () => request<LeagueOption[]>('/leagues'),

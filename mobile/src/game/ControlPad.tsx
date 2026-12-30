@@ -12,15 +12,15 @@ export type PadState = {
   /** joystick: -1..1, o'ng va past musbat */
   sx: number;
   sy: number;
-  /** bir martalik bosishlar */
+  /** bosildi (juda qisqa bosish ham kamida bitta kadrda ko'rinishi uchun; o'yin sikli tozalaydi) */
   a: boolean;
   b: boolean;
   c: boolean;
-  /** B ushlab turilibdi (pressing) */
-  bHeld: boolean;
+  /** hozir ushlab turilgan tugmalar */
+  held: Record<Btn, boolean>;
 };
 
-export const emptyPad = (): PadState => ({ sx: 0, sy: 0, a: false, b: false, c: false, bHeld: false });
+export const emptyPad = (): PadState => ({ sx: 0, sy: 0, a: false, b: false, c: false, held: { a: false, b: false, c: false } });
 
 type Btn = 'a' | 'b' | 'c';
 type Props = {
@@ -28,6 +28,12 @@ type Props = {
   labels: Record<Btn, string>;
   hint: string;
 };
+
+/** Brauzerda locationX yo'q; panel butun ekranni egallagani uchun pageX ham to'g'ri keladi. */
+const at = (t: { locationX?: number; locationY?: number; pageX: number; pageY: number }) => ({
+  x: t.locationX ?? t.pageX,
+  y: t.locationY ?? t.pageY,
+});
 
 const R = 56; // joystick radiusi (px)
 const BTN: Record<Btn, { dx: number; dy: number; r: number; color: string; border: string }> = {
@@ -87,14 +93,13 @@ function ControlPadView({ padRef, labels, hint }: Props) {
 
   const onStart = (e: GestureResponderEvent) => {
     for (const t of e.nativeEvent.changedTouches) {
-      const x = t.locationX;
-      const y = t.locationY;
+      const { x, y } = at(t);
       const id = String(t.identifier);
       const b = x > size.current.w / 2 ? hitButton(x, y) : null;
       if (b) {
         btnTouch.current[id] = b;
         padRef.current[b] = true;
-        if (b === 'b') padRef.current.bHeld = true;
+        padRef.current.held[b] = true;
         setDown((s) => ({ ...s, [b]: true }));
         if (b === 'a') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
         else Haptics.selectionAsync().catch(() => {});
@@ -107,7 +112,10 @@ function ControlPadView({ padRef, labels, hint }: Props) {
 
   const onMove = (e: GestureResponderEvent) => {
     for (const t of e.nativeEvent.changedTouches) {
-      if (String(t.identifier) === joyId.current) moveJoy(t.locationX, t.locationY);
+      if (String(t.identifier) === joyId.current) {
+        const { x, y } = at(t);
+        moveJoy(x, y);
+      }
     }
   };
 
@@ -121,7 +129,7 @@ function ControlPadView({ padRef, labels, hint }: Props) {
     const b = btnTouch.current[id];
     if (b) {
       delete btnTouch.current[id];
-      if (b === 'b') padRef.current.bHeld = false;
+      padRef.current.held[b] = false;
       setDown((s) => ({ ...s, [b]: false }));
     }
   };
@@ -195,7 +203,8 @@ const styles = StyleSheet.create({
   hint: {
     position: 'absolute',
     left: 12,
-    bottom: 8,
+    bottom: 6,
+    width: '36%',
     color: '#ffffffaa',
     fontSize: 10,
     fontWeight: '700',
